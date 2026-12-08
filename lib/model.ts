@@ -392,7 +392,7 @@ function quantile(values: number[], q: number): number {
  * One multiple statistic (a median or a quartile) shrunk toward the market's same statistic in
  * log space: a category's own figure carries weight n against `shrink_prior` phantom protocols
  * at the global figure, then the blend is clamped. Log space because multiples are ratios and
- * this snapshot's run from 0.001x to 400x: in ordinary space one rich comparable at 400x drags
+ * this snapshot's run from 0.0003x to 400x: in ordinary space one rich comparable at 400x drags
  * a one-protocol category most of the way to itself even after shrinkage, while in log space it
  * moves the blend toward the market's centre, which is all one observation should be able to do.
  * A deep category barely moves either way: with n well past the prior, its own price stands.
@@ -631,7 +631,7 @@ export function calibrateGrades(board: BoardRow[], model: ModelConstants = MODEL
  * holds at least one other live protocol is priced by the model's price formula against a
  * calibration it took no part in, and the prediction is set against its actual market cap.
  * The dispersion is the finding, not an embarrassment to be trimmed: live multiples in this
- * snapshot run from 0.001x to 400x, so a category median lands near the middle of its category
+ * snapshot run from 0.0003x to 400x, so a category median lands near the middle of its category
  * and wide of many of its members — which is why the board carries a range, an evidence
  * discount and a grade on every row instead of a bare point.
  */

@@ -1,4 +1,4 @@
-// Token Radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-6: one snapshot of the protocol universe in, one ranked board out.
 // The dashboard that renders it goes by Earlylight.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
@@ -126,7 +126,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;
@@ -280,6 +280,43 @@ export interface GradeCalibration {
   max_band_flips: number;
 }
 
+/** One live protocol the leave-one-out backtest priced widest of the mark, with the price it got and the cap it carries. */
+export interface BacktestMiss {
+  name: string;
+  category: string | null;
+  predicted_usd: number;
+  actual_usd: number;
+  /** Predicted / actual, rounded for display; the summary statistics are computed unrounded. */
+  ratio: number;
+}
+
+/**
+ * The model's track record, measured on the snapshot's own live-token protocols: each one is
+ * removed from the calibration in turn and priced by the model's price formula (TVL x the
+ * leave-one-out category multiple x its own growth x its own maturity) as if it were still
+ * pre-token, then set against the market cap it actually carries. The evidence discount is
+ * not part of the test: it is a ranking haircut toward the cautious end, disclosed as such,
+ * not a price estimate. A live protocol whose category has no other live protocol cannot be
+ * tested this way — removing it leaves its category with no evidence at all — and is counted
+ * as skipped, with the count published.
+ */
+export interface Backtest {
+  /** Live protocols the test could price: their category held at least one other live protocol. */
+  tested: number;
+  /** Every live protocol usable for calibration (a market cap and a TVL on record). */
+  live_total: number;
+  /** Live protocols in a category of one: untestable leave-one-out, counted not hidden. */
+  skipped_single: number;
+  /** The median predicted / actual ratio across the tested protocols. */
+  median_ratio: number;
+  /** How many predictions landed within a factor of two of the actual cap, either way. */
+  within_2x: number;
+  /** How many landed within a factor of three. */
+  within_3x: number;
+  /** The five widest misses, named, widest first. */
+  misses: BacktestMiss[];
+}
+
 /** Everything the dashboard needs: the board, the live set, the calibration and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -306,6 +343,13 @@ export interface RadarData {
   /** The confidence grade's letter bands on this board, and how the grade was calibrated. */
   grade_bands: GradeBands;
   grade_calibration: GradeCalibration;
+  /** Every protocol in the snapshot, ranked, live and set aside together: the checks panel's universe. */
+  protocol_total: number;
+  /** The model's leave-one-out track record on the snapshot's live protocols. */
+  backtest: Backtest;
+  /** One fingerprint per board row, in row order, over the farm plan board.json carries: the page
+   *  regenerates each plan and recomputes the fingerprint, so a match proves the plan is the same one. */
+  farm_digests: string[];
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -577,6 +621,69 @@ export function calibrateGrades(board: BoardRow[], model: ModelConstants = MODEL
     }
   }
   return { bands, calibration: { counts, max_score_move: maxScoreMove, max_band_flips: maxBandFlips } };
+}
+
+/**
+ * The leave-one-out backtest described on Backtest: every usable live protocol whose category
+ * holds at least one other live protocol is priced by the model's price formula against a
+ * calibration it took no part in, and the prediction is set against its actual market cap.
+ * The dispersion is the finding, not an embarrassment to be trimmed: live multiples in this
+ * snapshot run from 0.001x to 400x, so a category median lands near the middle of its category
+ * and wide of many of its members — which is why the board carries a range, an evidence
+ * discount and a grade on every row instead of a bare point.
+ */
+export function backtest(snapshot: Snapshot, model: ModelConstants = MODEL): Backtest {
+  const live = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
+  const counts = new Map<string, number>();
+  for (const p of live) counts.set(p.category ?? '(none)', (counts.get(p.category ?? '(none)') ?? 0) + 1);
+  const tested: { p: SnapshotProtocol; predicted: number; ratio: number }[] = [];
+  let skipped = 0;
+  for (const p of live) {
+    if ((counts.get(p.category ?? '(none)') ?? 0) < 2) {
+      skipped += 1;
+      continue;
+    }
+    const rest: Snapshot = { ...snapshot, protocols: snapshot.protocols.filter((q) => q.slug !== p.slug) };
+    const v = impliedValue(p, snapshot.as_of, calibrate(rest, model), model);
+    tested.push({ p, predicted: v.point, ratio: v.point / p.mcap_usd! });
+  }
+  const ratios = tested.map((t) => t.ratio).sort((a, b) => a - b);
+  const mid = Math.floor(ratios.length / 2);
+  const medianRatio = ratios.length === 0 ? 0 : ratios.length % 2 === 1 ? ratios[mid]! : (ratios[mid - 1]! + ratios[mid]!) / 2;
+  const misses = [...tested]
+    .sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio)))
+    .slice(0, 5)
+    .map((t) => ({
+      name: t.p.name,
+      category: t.p.category,
+      predicted_usd: t.predicted,
+      actual_usd: t.p.mcap_usd!,
+      ratio: Math.round(t.ratio * 10000) / 10000,
+    }));
+  return {
+    tested: tested.length,
+    live_total: live.length,
+    skipped_single: skipped,
+    median_ratio: Math.round(medianRatio * 1000) / 1000,
+    within_2x: tested.filter((t) => t.ratio >= 0.5 && t.ratio <= 2).length,
+    within_3x: tested.filter((t) => t.ratio >= 1 / 3 && t.ratio <= 3).length,
+    misses,
+  };
+}
+
+/**
+ * A compact fingerprint of a text (FNV-1a over its UTF-16 code units), as eight hex digits.
+ * The dashboard carries the same function and recomputes the fingerprint over the farm plan
+ * it regenerates for a row: a match proves the page's plan is byte for byte the plan
+ * board.json carries, without shipping the plans twice.
+ */
+export function textDigest(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 /** Why a no-token protocol is set aside, in the order the rules bite: exchange, versioned pool, else above the floor off the list. */
@@ -976,6 +1083,9 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     peers_by_category: peersByCategory(snapshot),
     grade_bands: grades.bands,
     grade_calibration: grades.calibration,
+    protocol_total: snapshot.protocols.length,
+    backtest: backtest(snapshot, model),
+    farm_digests: board.map((r) => textDigest(r.farm_steps.join('\n'))),
   };
   return { board, radar };
 }

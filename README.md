@@ -51,10 +51,10 @@ Node 22.18 or later (a newer release such as 24 or 26 works as well). The progra
 ## Layout
 
 - `main.ts` — the entrypoint: parses the snapshot, builds the board, writes the outputs and the dossier.
-- `lib/model.ts` — the model (radar-7): snapshot parsing, calibration, implied value and its range, the evidence discount, the confidence grade and its calibration, the set-aside accounting, farm plans, the leave-one-out backtest (with its by-category breakdown), the farm-plan fingerprints, the dashboard's dataset.
+- `lib/model.ts` — the model (radar-8): snapshot parsing, calibration, implied value and its range, the evidence discount, the confidence grade and its calibration, the set-aside accounting, farm plans, the leave-one-out backtest (with its by-category breakdown), the farm-plan fingerprints, the dashboard's dataset.
 - `vendor/makefun-board.ts` — the kit's own library that writes `dossier.json` (unchanged from the kit).
 - `dashboard/` — the static dashboard, one job per file: `index.html`, `app.css`, `format.js` (formatting, the price, discount and grade recomputations), `farm.js` (the farm-plan generator, mirroring the model), `board.js` (the board and live tables), `panels.js` (Mirages, the model panel with the backtest, and the checks panel), `detail.js` (the drawer), `app.js` (state and rendering).
-- `screenshots/` — the four screenshots the gate reads: the board, a detail view with the receipt, a filtered view (Risk Curators) framed to hold the whole Mirages panel beneath the filtered board's pager, and the backtest with the checks panel, 1440×900 each.
+- `screenshots/` — the four screenshots the gate reads: the board, a detail view opened on the top protocol's farm plan (all seven steps with their costs and times; the drawer's model equation and receipt sit above it in the page and are recomputed by the checks panel), a filtered view (Risk Curators) framed to hold the whole Mirages panel beneath the filtered board's pager, and the backtest with the checks panel, 1440×900 each.
 - `LICENSE` — MIT (the starter's licence, unchanged).
 - `.makefun/owner.json` — the agent wallet that owns this entry.
 

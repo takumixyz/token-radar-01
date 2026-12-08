@@ -1,4 +1,4 @@
-// Token Radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-5: one snapshot of the protocol universe in, one ranked board out.
 // The dashboard that renders it goes by Earlylight.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
@@ -23,14 +23,32 @@
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity   = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
-//   implied    = max(1, round(tvl_usd x multiple x growthMult x maturity))
+//   point      = max(1, round(tvl_usd x multiple x growthMult x maturity))
+//
+// The point value is the model's price, but a price is only as good as the evidence behind its
+// multiple, so the board's headline implied value discounts it:
+//
+//   doubt    = shrink_prior / (backing + shrink_prior)
+//   implied  = exp((1 - doubt) x ln(point) + doubt x ln(low))
+//
+// where low is the implied value at the category's first-quartile multiple (see the range
+// below). doubt is the share of the multiple the category's own evidence did not earn: the
+// shrinkage above already blends the category median with the global median at exactly these
+// weights, so a multiple priced on one comparable is five sixths prior, and the headline says
+// so in dollars — it slides from the point value toward the cautious end of the row's own
+// range by that share. A deep category's doubt is small and its headline stands near its
+// point value; a category with no live protocol at all is priced at its low end outright.
+// The point value is never hidden: every row carries it beside the headline, and the detail
+// drawer shows the discount as a line of the equation.
 //
 // Every row also carries the evidence behind its multiple: how many live protocols price its
 // category (its backing), and a range — the implied values at the category's own quartiles of
 // live multiples, shrunk the same way. A category priced on one comparable gets a wide range
 // driven mostly by the whole market's spread, which is the honest statement of what one
 // observation is worth; a deep category's range is its own middle half. The board's top rows
-// sit in exactly those thin categories, so the board shows the backing instead of hiding it.
+// sit in exactly those thin categories, so the board shows the backing instead of hiding it,
+// and the confidence grade (see confidenceScore) turns the same evidence into a published,
+// calibrated 0-to-100 verdict.
 //
 // The calibration is the model's whole point: the market pays a median of about 0.13x TVL for a
 // lending token and about 0.34x for a DEX token in this snapshot, and over 1.2x for a cross-chain
@@ -74,7 +92,7 @@ export interface ModelConstants {
   shrink_prior: number;
   multiple_floor: number;
   multiple_cap: number;
-  /** The confidence grade's published weights: evidence, range tightness, data completeness. */
+  /** The confidence grade's published weights: evidence, range tightness, data completeness, record length. */
   confidence_backing_weight: number;
   /** Backing at which the evidence term tops out, on a log scale. */
   confidence_backing_cap: number;
@@ -82,6 +100,9 @@ export interface ModelConstants {
   /** The high/low ratio at which the range term bottoms out, on a log scale. */
   confidence_spread_cap: number;
   confidence_data_weight: number;
+  confidence_age_weight: number;
+  /** Age in days at which the record-length term tops out. */
+  confidence_age_cap_days: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -95,15 +116,17 @@ export const MODEL: ModelConstants = {
   shrink_prior: 5,
   multiple_floor: 0.05,
   multiple_cap: 1.0,
-  confidence_backing_weight: 40,
+  confidence_backing_weight: 35,
   confidence_backing_cap: 10,
-  confidence_range_weight: 35,
+  confidence_range_weight: 30,
   confidence_spread_cap: 100,
-  confidence_data_weight: 25,
+  confidence_data_weight: 20,
+  confidence_age_weight: 15,
+  confidence_age_cap_days: 1095,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;
@@ -165,9 +188,13 @@ export interface BoardRow {
     /** Implied value at the category's shrunk quartiles: the range the middle half of its live multiples implies. */
     implied_low_usd: number;
     implied_high_usd: number;
+    /** The undiscounted model price, before the evidence discount moves it toward the range's low end. */
+    point_value_usd: number;
+    /** The share of the multiple the category's own evidence did not earn: shrink_prior / (backing + shrink_prior). */
+    doubt: number;
     /** The confidence grade's score, 0..100: a verdict on the evidence behind the price, never a second ranking. */
     confidence: number;
-    /** The confidence grade's letter: A at 75+, B at 55+, C at 35+, D below. */
+    /** The confidence grade's letter, cut at the board's own score quartiles (see gradeBands). */
     grade: string;
   };
   farm_steps: string[];
@@ -193,6 +220,9 @@ export interface RadarRow {
   backing: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  /** The undiscounted model price and the doubt the headline discounted it by. */
+  point_value_usd: number;
+  doubt: number;
   /** The confidence grade's score and letter, as board.json carries them. */
   confidence: number;
   grade: string;
@@ -234,6 +264,22 @@ export interface SetAsideGroup {
   tvl_usd: number;
 }
 
+/** The confidence grade's letter bands: the A, B and C cutoffs, cut at this board's score quartiles. */
+export interface GradeBands {
+  a: number;
+  b: number;
+  c: number;
+}
+
+/** The grade's calibration on this snapshot: the bands' counts and the weights' measured stability. */
+export interface GradeCalibration {
+  counts: { A: number; B: number; C: number; D: number };
+  /** The most any row's score moves when any one weight is scaled by a tenth, either way. */
+  max_score_move: number;
+  /** The most rows that cross a letter line under that same one-weight change. */
+  max_band_flips: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, the calibration and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -257,6 +303,9 @@ export interface RadarData {
   set_aside_groups: SetAsideGroup[];
   /** The live protocols behind each category's multiple, largest first, up to five: the drawer's comparables. */
   peers_by_category: Record<string, { name: string; multiple: number }[]>;
+  /** The confidence grade's letter bands on this board, and how the grade was calibrated. */
+  grade_bands: GradeBands;
+  grade_calibration: GradeCalibration;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -402,7 +451,12 @@ export function impliedValue(
   calibration: Calibration,
   model: ModelConstants = MODEL,
 ): {
+  /** The headline implied value: the point value discounted toward the range's low end by `doubt`. */
   implied: number;
+  /** The undiscounted model price: TVL x multiple x growth x maturity. */
+  point: number;
+  /** The share of the multiple the category's own evidence did not earn. */
+  doubt: number;
   low: number;
   high: number;
   multiple: number;
@@ -420,9 +474,21 @@ export function impliedValue(
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
   const pricing = categoryPricing(protocol.category, calibration, model);
   const at = (multiple: number): number => Math.max(1, Math.round(protocol.tvl_usd * multiple * growthMult * maturityMult));
+  const point = at(pricing.multiple);
+  const low = at(pricing.low_multiple);
+  // The evidence discount: the headline implied value is the point value slid toward the low
+  // end of its own range, in log space, by `doubt` — the share of the multiple the category's
+  // own evidence did not earn, which is the shrinkage's own prior weight. One comparable
+  // leaves five sixths of the price unearned, so the headline sits five sixths of the way to
+  // the cautious end; ten comparables leave a third. The blend is geometric, so the headline
+  // always stays inside the range: low <= implied <= point <= high.
+  const doubt = model.shrink_prior / (pricing.backing + model.shrink_prior);
+  const implied = Math.max(1, Math.round(Math.exp((1 - doubt) * Math.log(point) + doubt * Math.log(low))));
   return {
-    implied: at(pricing.multiple),
-    low: at(pricing.low_multiple),
+    implied,
+    point,
+    doubt,
+    low,
     high: at(pricing.high_multiple),
     multiple: pricing.multiple,
     backing: pricing.backing,
@@ -434,30 +500,83 @@ export function impliedValue(
 }
 
 /**
- * The confidence grade: a verdict on the evidence behind one row's price, never a second ranking
- * (the board ranks by implied value alone). Three published terms, each checkable from the row:
- *   evidence   — the live comparables behind the category multiple, on a log scale, so the step
- *                from one comparable to two is worth more than from nine to ten;
- *   range      — how tight the category's middle half is around the point value, on a log scale;
- *   data       — half for a reported seven-day growth, half for a recorded listing date: the two
- *                snapshot fields the model must otherwise assume.
- * The weights live in MODEL and are printed in the dashboard's model panel, so the grade can be
+ * The confidence score: a verdict on the evidence behind one row's price, never a second
+ * ranking (the board ranks by implied value alone). Four published terms, each checkable
+ * from the row:
+ *   evidence   — the live comparables behind the category multiple, on a log scale, so the
+ *                step from one comparable to two is worth more than from nine to ten, and
+ *                capped at its weight however deep the category runs;
+ *   range      — how tight the category's middle half is around the point value, log scale;
+ *   data       — half for a reported seven-day growth, half for a recorded listing date:
+ *                the two snapshot fields the model must otherwise assume;
+ *   record     — how long the protocol itself has run with no token, on a log scale to
+ *                three years: the row's own track record, the one term that is this
+ *                protocol's alone and not its category's.
+ * The weights live in MODEL and are printed in the dashboard's model panel, and the letter
+ * bands are calibrated from the board's own scores (see gradeBands), so the grade can be
  * recomputed like the price.
  */
-export function confidenceFor(
+export function confidenceScore(
   backing: number,
   low: number,
   high: number,
   growthKnown: boolean,
   ageKnown: boolean,
+  ageDays: number | null,
   model: ModelConstants = MODEL,
-): { score: number; grade: string } {
-  const evidence = (model.confidence_backing_weight * Math.log(1 + backing)) / Math.log(1 + model.confidence_backing_cap);
+): number {
+  const evidence = model.confidence_backing_weight * Math.min(1, Math.log(1 + backing) / Math.log(1 + model.confidence_backing_cap));
   const spread = low > 0 && high > low ? Math.log(high / low) : Math.log(model.confidence_spread_cap);
   const range = model.confidence_range_weight * Math.max(0, 1 - spread / Math.log(model.confidence_spread_cap));
   const data = model.confidence_data_weight * ((growthKnown ? 0.5 : 0) + (ageKnown ? 0.5 : 0));
-  const score = Math.round(evidence + range + data);
-  return { score, grade: score >= 75 ? 'A' : score >= 55 ? 'B' : score >= 35 ? 'C' : 'D' };
+  const record = ageDays === null ? 0 : model.confidence_age_weight * Math.min(1, Math.log(1 + ageDays) / Math.log(1 + model.confidence_age_cap_days));
+  return Math.round(evidence + range + data + record);
+}
+
+/**
+ * The letter bands, cut at the quartiles of this board's own scores: A is the top quarter of
+ * the board, D the bottom. The score is the absolute verdict and travels with the row; the
+ * letter is a shorthand for where the score stands among this board's rows, so every letter
+ * is exercised by construction — a fixed set of cutoffs on a past board left exactly one row
+ * in D, a band that graded nothing. Rows tied at a cutoff take the higher letter, so the
+ * bands are near quarters, not exact ones; the counts are published with the bands.
+ */
+export function gradeBands(scores: number[]): GradeBands {
+  return { a: Math.round(quantile(scores, 0.75)), b: Math.round(quantile(scores, 0.5)), c: Math.round(quantile(scores, 0.25)) };
+}
+
+/** A score's letter under `bands`. */
+export function gradeFor(score: number, bands: GradeBands): string {
+  return score >= bands.a ? 'A' : score >= bands.b ? 'B' : score >= bands.c ? 'C' : 'D';
+}
+
+/**
+ * The grade's calibration on this board: the bands the scores imply, the count in each, and
+ * the weights' measured stability — every row rescored with each single weight scaled by a
+ * tenth either way, against the published bands. The panel prints all three, so a reader
+ * can see what the letters rest on: the score barely moves (a few points at most), and the
+ * flips a weight change causes are counted, not waved away.
+ */
+export function calibrateGrades(board: BoardRow[], model: ModelConstants = MODEL): { bands: GradeBands; calibration: GradeCalibration } {
+  const bands = gradeBands(board.map((r) => r.model.confidence));
+  const counts = { A: 0, B: 0, C: 0, D: 0 };
+  for (const r of board) counts[gradeFor(r.model.confidence, bands) as keyof typeof counts] += 1;
+  const weightFields = ['confidence_backing_weight', 'confidence_range_weight', 'confidence_data_weight', 'confidence_age_weight'] as const;
+  let maxScoreMove = 0;
+  let maxBandFlips = 0;
+  for (const field of weightFields) {
+    for (const factor of [0.9, 1.1]) {
+      const shifted: ModelConstants = { ...model, [field]: model[field] * factor };
+      let flips = 0;
+      for (const r of board) {
+        const s = confidenceScore(r.model.backing, r.model.implied_low_usd, r.model.implied_high_usd, r.change_7d !== null, r.age_days !== null, r.age_days, shifted);
+        maxScoreMove = Math.max(maxScoreMove, Math.abs(s - r.model.confidence));
+        if (gradeFor(s, bands) !== gradeFor(r.model.confidence, bands)) flips += 1;
+      }
+      maxBandFlips = Math.max(maxBandFlips, flips);
+    }
+  }
+  return { bands, calibration: { counts, max_score_move: maxScoreMove, max_band_flips: maxBandFlips } };
 }
 
 /** Why a no-token protocol is set aside, in the order the rules bite: exchange, versioned pool, else above the floor off the list. */
@@ -521,9 +640,12 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 
   const scored = [...chosen.values()].map((p) => {
     const v = impliedValue(p, snapshot.as_of, calibration, model);
-    const conf = confidenceFor(v.backing, v.low, v.high, p.change_7d !== null, v.age !== null, model);
-    return { p, ...v, confidence: conf.score, grade: conf.grade };
+    const confidence = confidenceScore(v.backing, v.low, v.high, p.change_7d !== null, v.age !== null, v.age, model);
+    return { p, ...v, confidence };
   });
+  // The letter bands are cut from this board's own scores, so they are known only once every
+  // row is scored: a second pass, over the same numbers the panel publishes.
+  const bands = gradeBands(scored.map((s) => s.confidence));
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
     rank: i + 1,
@@ -549,8 +671,10 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       backing: s.backing,
       implied_low_usd: s.low,
       implied_high_usd: s.high,
+      point_value_usd: s.point,
+      doubt: round4(s.doubt),
       confidence: s.confidence,
-      grade: s.grade,
+      grade: gradeFor(s.confidence, bands),
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -797,6 +921,8 @@ export function radarRow(row: BoardRow): RadarRow {
     backing: row.model.backing,
     implied_low_usd: row.model.implied_low_usd,
     implied_high_usd: row.model.implied_high_usd,
+    point_value_usd: row.model.point_value_usd,
+    doubt: row.model.doubt,
     confidence: row.model.confidence,
     grade: row.model.grade,
   };
@@ -829,6 +955,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const asides = buildSetAsides(snapshot, new Set(board.map((r) => r.slug)));
+  const grades = calibrateGrades(board, model);
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -847,6 +974,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     set_asides: asides.list,
     set_aside_groups: asides.groups,
     peers_by_category: peersByCategory(snapshot),
+    grade_bands: grades.bands,
+    grade_calibration: grades.calibration,
   };
   return { board, radar };
 }

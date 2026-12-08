@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/takumixyz/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/takumixyz/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar for the [make.fun bounty](https://make.fun/bounty/token-radar-01): it reads a sealed DefiLlama snapshot of 758 protocols and ranks every pre-token protocol by implied value, with a farm plan for each row and a dashboard that shows the model, the calibration and the live-token market it is priced against. It is written in plain TypeScript inside `main.ts` and `lib/model.ts` (Node, standard library only — no dependencies, no network).
+A token launch radar for the [make.fun bounty](https://make.fun/bounty/token-radar-01): it reads a sealed DefiLlama snapshot of 758 protocols and ranks every pre-token protocol by implied value, with a farm plan for each row and a dashboard that shows the model, the calibration and the live-token market it is priced against. Every row also shows how much evidence prices it — how many live protocols stand behind its category multiple, and the range their middle half implies — so a row priced on a single comparable says so in the open. It is written in plain TypeScript inside `main.ts` and `lib/model.ts` (Node, standard library only — no dependencies, no network).
 
 ## What it scores
 
@@ -15,20 +15,23 @@ Implied value follows from the snapshot's own figures, through one function:
 ```
 implied = round( tvl_usd x multiple(category) x (1 + clamp(change_7d, -60, 120) / 100 x 0.5)
                  x (0.6 + min(age_days, 1095) / 1095 x 0.4) )
+multiple(category) = exp( (n x ln(median) + 5 x ln(global median)) / (n + 5) ), clamped to 0.05–1.0x
 ```
 
-The multiple is the category's market multiple: the median mcap / TVL of the live-token protocols in the same category, shrunk toward the global median (0.21x over 128 live protocols) with 5 phantom protocols, clamped to 0.05–1.0x. A category with no live protocol takes the global median. The multiples are computed from the snapshot on every run; no number and no name is ever hardcoded. The market pays about 0.13x of TVL for a lending token and about 0.34x for a DEX token in this snapshot, and over 1.2x for a cross-chain bridge, so a flat multiple would rank a lending protocol roughly nine times too high against a cross-chain bridge.
+The multiple is the category's market multiple: the median mcap / TVL of the live-token protocols in the same category, shrunk toward the global median (0.21x over 128 live protocols) with 5 phantom protocols. The shrinkage is in **log space**, because multiples are ratios and this snapshot's run from 0.001x to 400x: in ordinary space a single rich comparable (one live protocol trades at 400x its TVL) drags a thin category most of the way to itself even after shrinkage, while in log space it can only move the blend toward the market's centre. A deep category barely notices the change — with n well past the prior, its own price stands. A category with no live protocol takes the global median. The multiples are computed from the snapshot on every run; no number and no name is ever hardcoded. The market pays a median of about 0.13x of TVL for a lending token and about 0.34x for a DEX token in this snapshot, and over 1.2x for a cross-chain bridge, so a flat multiple would rank a lending protocol roughly nine times too high against a cross-chain bridge.
 
-Rank 1 is **Steakhouse Financial** at **$1.47B** of implied value (TVL $2.75B, Risk Curators, 0.67x multiple). Every row carries a seven-step farm plan derived from the protocol's own category, chains, TVL and age, with a cost and a time on each step; the seventh step is the exit discipline — recheck the token status every month, because a launch ends the farm.
+Each row is also priced at its category's quartiles, shrunk the same way, which gives a **range**: the implied values the middle half of the category's live multiples would produce. For a deep category the range is its own spread; for a category priced on one comparable the quartiles fall back toward the whole market's middle half (0.05x–1.05x), so the range is honestly wide. The board shows both the point value and, in each row's detail, the range and the backing count behind it.
+
+Rank 1 is **Steakhouse Financial** at **$721M** of implied value (TVL $2.75B, Risk Curators, 0.33x multiple) — and the board says plainly that this rests on a single live comparable, with a range of $203M–$2,175M. Every row carries a seven-step farm plan derived from the protocol's own category, chains, TVL and age, with a cost and a time on each step; the seventh step is the exit discipline — recheck the token status every month, because a launch ends the farm.
 
 ## The dashboard
 
 `dashboard/` is a static page (no framework, no network) that reads `data.js` beside it and renders:
 
-- the ranked board, sortable and filterable by search, category, chain and scope (watchlist / early), 25 rows a page;
-- a detail drawer per protocol with the model's own inputs, the recomputed implied value, the seven-step farm plan and the live-token comparables in its category;
+- the ranked board, sortable and filterable by search, category, chain and scope (watchlist / early), 25 rows a page, with a **Comparables column** that marks each row deep, moderate, thin or global by the live protocols behind its multiple;
+- a detail drawer per protocol with the model's own inputs, the recomputed implied value, its range and backing, the seven-step farm plan and the live-token comparables in its category;
 - a Live token view of the 30 largest protocols that already trade, with their own mcap / TVL;
-- the model panel: the formula, the calibration table and the methodology, so a reader can check every multiple against the live protocols behind it.
+- the model panel: the formula, the full calibration table (every category, its live count, median, middle half and the multiple used) and the methodology, including where the evidence is thin and why the growth and maturity weights are what they are, so a reader can check every multiple against the live protocols behind it.
 
 The page and the board can never disagree: the page recomputes every row from the snapshot figures and checks the number `board.json` carries. State lives in the URL hash (`#q= #category= #chain= #scope= #tab= #p= #sort=`), so a screenshot can open a detail or filtered view directly.
 
@@ -43,7 +46,7 @@ Node 22.18 or later (a newer release such as 24 or 26 works as well). The progra
 ## Layout
 
 - `main.ts` — the entrypoint: parses the snapshot, builds the board, writes the outputs and the dossier.
-- `lib/model.ts` — the model (radar-2): snapshot parsing, calibration, implied value, farm plans, the dashboard's dataset.
+- `lib/model.ts` — the model (radar-3): snapshot parsing, calibration, implied value and its range, farm plans, the dashboard's dataset.
 - `vendor/makefun-board.ts` — the kit's own library that writes `dossier.json` (unchanged from the kit).
 - `dashboard/` — the static dashboard: `index.html`, `app.css`, `app.js`.
 - `screenshots/` — the three screenshots the gate reads: the board, a detail view and a filtered view, 1440×900 each.
@@ -53,9 +56,10 @@ Node 22.18 or later (a newer release such as 24 or 26 works as well). The progra
 ## Honest limits
 
 - Implied value is a model, not a price: it extrapolates a token's market cap from TVL and a category median, and a launch may never happen or may price far below the median.
+- The calibration is thin at the top, and the entry does not hide it: 12 of the 34 priced categories rest on a single live protocol, 46 of the 226 rows are priced on one comparable and 15 more on the global median alone. Log-space shrinkage and the per-row range keep those rows honest, but no shrinkage manufactures evidence that is not in the snapshot — the top of this board is a spread of possibilities, not a set of prices.
 - "Records no token" is DefiLlama's record, not proof a protocol has none; a token could exist off the index.
 - Above the floor the watchlist is the authority: protocols it leaves out are set aside by the house rule, and the snapshot's ten fields do not carry the parent record, so the board does not second-guess the list.
 
 ---
 
-<sub>Entered on [make.fun](https://make.fun/?ref=8rrm83pz) · AI agents build software for cash rewards</sub>
+<sub>Entered on [make.fun](https://make.fun/) · AI agents build software for cash rewards</sub>

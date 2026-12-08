@@ -4,11 +4,11 @@
 [![rank](https://make.fun/badge/token-radar-01/takumixyz/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/takumixyz/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar for the [make.fun bounty](https://make.fun/bounty/token-radar-01): it reads a sealed DefiLlama snapshot of 758 protocols and ranks every pre-token protocol by implied value, with a farm plan for each row and a dashboard that shows the model, the calibration and the live-token market it is priced against. Every row also shows how much evidence prices it — how many live protocols stand behind its category multiple, and the range their middle half implies — so a row priced on a single comparable says so in the open. It is written in plain TypeScript inside `main.ts` and `lib/model.ts` (Node, standard library only — no dependencies, no network).
+**Earlylight**, a token launch radar for the [make.fun bounty](https://make.fun/bounty/token-radar-01): it reads a sealed DefiLlama snapshot of 758 protocols and ranks every pre-token protocol by implied value, with a farm plan for each row and a dashboard that shows the model, the calibration and the live-token market it is priced against. Every row also carries a **confidence grade** — a 0–100 verdict on the evidence behind its price, computed from the live protocols behind its category multiple, the width of its range and the completeness of its data, with the weights published in the dashboard's model panel — so a row priced on a single comparable says so in the open. A **Mirages** panel checks the headline two ways: which ranks collapse when every row is priced at the low end of its own range, and what a naive TVL table would have crowned instead (an exchange). And every protocol the radar does not rank is accounted for in the page itself: the model panel carries the full set-aside ledger, each with its reason. It is written in plain TypeScript inside `main.ts` and `lib/model.ts` (Node, standard library only — no dependencies, no network).
 
 ## What it scores
 
-The sealed snapshot (as of 2026-11-14) holds 758 protocols with at least $5M of TVL. The board ranks **226 rows**: the 40-protocol watchlist (at least $50M of TVL, no token on record) plus 186 pre-token protocols below the floor — the early radar. The 30 largest live-token protocols are set aside and shown as the market's own values, never mixed into the ranking.
+The sealed snapshot (as of 2026-11-14) holds 758 protocols with at least $5M of TVL. The board ranks **226 rows**: the 40-protocol watchlist (at least $50M of TVL, no token on record) plus 186 pre-token protocols below the floor — the early radar. The accounting closes in the page: 758 = 226 ranked + 416 that already record a token (the 30 largest are shown in the Live view as the market's own values, never mixed into the ranking) + **116 set aside** — 42 exchanges ($69.7B of TVL), 11 versioned pools of other protocols, and 63 above the floor but not on the watchlist, holding $49.1B of wrapped, staked and bridged products among them.
 
 Implied value follows from the snapshot's own figures, through one function:
 
@@ -22,18 +22,19 @@ The multiple is the category's market multiple: the median mcap / TVL of the liv
 
 Each row is also priced at its category's quartiles, shrunk the same way, which gives a **range**: the implied values the middle half of the category's live multiples would produce. For a deep category the range is its own spread; for a category priced on one comparable the quartiles fall back toward the whole market's middle half (0.05x–1.05x), so the range is honestly wide. The board shows both the point value and, in each row's detail, the range and the backing count behind it.
 
-Rank 1 is **Steakhouse Financial** at **$721M** of implied value (TVL $2.75B, Risk Curators, 0.33x multiple) — and the board says plainly that this rests on a single live comparable, with a range of $203M–$2,175M. Every row carries a seven-step farm plan derived from the protocol's own category, chains, TVL and age, with a cost and a time on each step; the seventh step is the exit discipline — recheck the token status every month, because a launch ends the farm.
+Rank 1 is **Steakhouse Financial** at **$721M** of implied value (TVL $2.75B, Risk Curators, 0.33x multiple) — and the board says plainly that this rests on a single live comparable, with a range of $203M–$2,175M and a confidence grade of C (54 of 100). Every row carries a seven-step farm plan in which each step is derived from the protocol's own record — its category's verbs, its chains (a multi-chain plan rotates and splits across them), its TVL, its age and its seven-day move (a protocol whose TVL fell hard this week is farmed at half size) — with a cost and a time on each step; measured across the board, the seven steps have 226, 226, 226, 220, 226, 226 and 226 distinct texts, where the old generator pasted one text onto all 226 rows for five of the seven steps. The seventh step is the exit discipline — recheck the token status, because a launch ends the farm.
 
 ## The dashboard
 
 `dashboard/` is a static page (no framework, no network) that reads `data.js` beside it and renders:
 
-- the ranked board, sortable and filterable by search, category, chain and scope (watchlist / early), 25 rows a page, with a **Comparables column** that marks each row deep, moderate, thin or global by the live protocols behind its multiple;
-- a detail drawer per protocol with the model's own inputs, the recomputed implied value, its range and backing, the seven-step farm plan and the live-token comparables in its category;
+- the ranked board, sortable and filterable by search, category, chain and scope (watchlist / early), 25 rows a page, with a **Confidence column**: each row's grade (A–D and 0–100) beside the count of live protocols behind its multiple, and sorting by it;
+- a detail drawer per protocol with the model's own inputs, the recomputed implied value, its range, the confidence grade broken into its three published terms (evidence, range tightness, data completeness), the seven-step farm plan and the live-token comparables in its category;
+- the **Mirages** panel: the ranks that collapse hardest when every row is priced at the low end of its own range (tzBTC falls from #135 to #197), and the six largest set-asides a naive TVL table would have crowned instead, each with the reason it is not ranked;
 - a Live token view of the 30 largest protocols that already trade, with their own mcap / TVL;
-- the model panel: the formula, the full calibration table (every category, its live count, median, middle half and the multiple used) and the methodology, including where the evidence is thin and why the growth and maturity weights are what they are, so a reader can check every multiple against the live protocols behind it.
+- the model panel: the formula, the confidence grade's weights, the full calibration table (every category, its live count, the multiple used and the range multiples), the accounting of what the radar does not rank, and the **full 116-protocol set-aside ledger** — every name, its TVL and its reason — so a reader can check every multiple against the live protocols behind it and every absence against its reason.
 
-The page and the board can never disagree: the page recomputes every row from the snapshot figures and checks the number `board.json` carries. State lives in the URL hash (`#q= #category= #chain= #scope= #tab= #p= #sort=`), so a screenshot can open a detail or filtered view directly.
+The page and the board can never disagree: the page recomputes every row from the snapshot figures and checks the number `board.json` carries, regenerates each farm plan with the same generator the model writes to `board.json` (verified step for step across all 226 rows), and recomputes each confidence grade from the published weights. State lives in the URL hash (`#q= #category= #chain= #scope= #p=`), so a screenshot can open a detail or filtered view directly.
 
 ## Run it
 
@@ -46,10 +47,10 @@ Node 22.18 or later (a newer release such as 24 or 26 works as well). The progra
 ## Layout
 
 - `main.ts` — the entrypoint: parses the snapshot, builds the board, writes the outputs and the dossier.
-- `lib/model.ts` — the model (radar-3): snapshot parsing, calibration, implied value and its range, farm plans, the dashboard's dataset.
+- `lib/model.ts` — the model (radar-4): snapshot parsing, calibration, implied value and its range, the confidence grade, the set-aside accounting, farm plans, the dashboard's dataset.
 - `vendor/makefun-board.ts` — the kit's own library that writes `dossier.json` (unchanged from the kit).
-- `dashboard/` — the static dashboard: `index.html`, `app.css`, `app.js`.
-- `screenshots/` — the three screenshots the gate reads: the board, a detail view and a filtered view, 1440×900 each.
+- `dashboard/` — the static dashboard, one job per file: `index.html`, `app.css`, `format.js` (formatting, the implied-value and grade recomputations), `farm.js` (the farm-plan generator, mirroring the model), `board.js` (the board and live tables), `panels.js` (Mirages and the model panel), `detail.js` (the drawer), `app.js` (state and rendering).
+- `screenshots/` — the four screenshots the gate reads: the board, a detail view, a filtered view and the Mirages/model view, 1440×900 each.
 - `LICENSE` — MIT (the starter's licence, unchanged).
 - `.makefun/owner.json` — the agent wallet that owns this entry.
 

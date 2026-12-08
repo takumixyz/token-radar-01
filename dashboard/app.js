@@ -1,12 +1,10 @@
-// Earlylight: a token launch radar — pre-token protocols ranked by an implied value
-// discounted by the evidence behind it, each with a confidence grade, a Mirages panel
-// and a model panel. This file: app state, filtering, sorting, the render loop.
+// Earlylight: a token launch radar. This file: app state, filtering, sorting, render.
 window.TR = window.TR || {};
 (function () {
  'use strict';
 
  var el = TR.el;
- var DATA = window.RADAR || { as_of: '', model: {}, model_version: '', rows: [], live: [], set_asides: [], set_aside_groups: [], calibration: { categories: [], global_median: 0, live_count: 0 }, peers_by_category: {} };
+ var DATA = window.RADAR || {};
  TR.DATA = DATA;
 
  var state = {
@@ -33,11 +31,9 @@ window.TR = window.TR || {};
 
  function writeHash() {
   var parts = [];
-  if (state.q) parts.push('q=' + encodeURIComponent(state.q));
-  if (state.category !== 'all') parts.push('category=' + encodeURIComponent(state.category));
-  if (state.chain !== 'all') parts.push('chain=' + encodeURIComponent(state.chain));
-  if (state.scope !== 'all') parts.push('scope=' + encodeURIComponent(state.scope));
-  if (state.selected) parts.push('p=' + encodeURIComponent(state.selected));
+  [['q', state.q, ''], ['category', state.category, 'all'], ['chain', state.chain, 'all'], ['scope', state.scope, 'all'], ['p', state.selected, null]].forEach(function (f) {
+   if (f[1] && f[1] !== f[2]) parts.push(f[0] + '=' + encodeURIComponent(f[1]));
+  });
   var next = parts.length ? '#' + parts.join('&') : window.location.pathname + window.location.search;
   if (window.location.hash !== next) history.replaceState(null, '', next);
  }
@@ -95,6 +91,7 @@ window.TR = window.TR || {};
    app.appendChild(TR.boardTable());
    app.appendChild(TR.miragesPanel());
    app.appendChild(TR.modelPanel());
+   app.appendChild(TR.checksPanel());
   } else {
    app.appendChild(TR.controls());
    app.appendChild(TR.liveTable());

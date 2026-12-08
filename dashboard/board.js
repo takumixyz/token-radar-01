@@ -1,5 +1,4 @@
-// Earlylight's board views: the page chrome (brand, lede, controls), the ranked
-// pre-token board, and the live-token table. State lives in app.js, the drawer in detail.js.
+// Earlylight's board views: page chrome, the ranked board, the live-token table.
 (function () {
  'use strict';
 
@@ -9,6 +8,21 @@
 
  /** A plain table cell: the board tables' simple cells. */
  function td(text, cls) { return el('td', { class: cls || 'num', text: text }); }
+
+ /** A protocol's name cell: the name, its category and chains, and any record flags it holds. */
+ function nameCell(r, flags) {
+  var kids = [
+   el('b', { text: r.name }),
+   el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') }),
+  ];
+  if (flags && flags.length) kids.push(el('span', { class: 'flags', text: flags.join(' · ') }));
+  return el('td', null, el('div', { class: 'name' }, kids));
+ }
+
+ /** A select's change wiring: set the state key, back to page one, re-render. */
+ function pick(elm, key) {
+  elm.addEventListener('change', function () { TR.state[key] = elm.value; TR.state.page = 1; TR.writeHash(); TR.render(); });
+ }
 
  function header() {
   return el('header', { class: 'top' },
@@ -73,17 +87,17 @@
   var search = el('input', { type: 'search', id: 'q', placeholder: 'Search name, category or chain', value: state.q, 'aria-label': 'Search the board' });
   search.addEventListener('input', function () { state.q = search.value; state.page = 1; TR.writeHash(); TR.render(); });
   var cat = el('select', { id: 'category', 'aria-label': 'Filter by category' }, options(categories, state.category, 'All categories'));
-  cat.addEventListener('change', function () { state.category = cat.value; state.page = 1; TR.writeHash(); TR.render(); });
+  pick(cat, 'category');
   var chain = el('select', { id: 'chain', 'aria-label': 'Filter by chain' }, options(chains, state.chain, 'All chains'));
-  chain.addEventListener('change', function () { state.chain = chain.value; state.page = 1; TR.writeHash(); TR.render(); });
+  pick(chain, 'chain');
   var scope = el('select', { id: 'scope', 'aria-label': 'Watchlist or early' },
-   el('option', { value: 'all', text: 'Watchlist + early', selected: state.scope === 'all' ? 'selected' : null }),
-   el('option', { value: 'watchlist', text: 'Watchlist only', selected: state.scope === 'watchlist' ? 'selected' : null }),
-   el('option', { value: 'early', text: 'Early only', selected: state.scope === 'early' ? 'selected' : null })
+   [['all', 'Watchlist + early'], ['watchlist', 'Watchlist only'], ['early', 'Early only']].map(function (o) {
+    return el('option', { value: o[0], text: o[1], selected: state.scope === o[0] ? 'selected' : null });
+   })
   );
-  scope.addEventListener('change', function () { state.scope = scope.value; state.page = 1; TR.writeHash(); TR.render(); });
-  var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; state.page = 1; TR.render(); } });
-  var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; state.page = 1; TR.render(); } });
+  pick(scope, 'scope');
+  var pre = tabButton('pre-token', 'Pre-token');
+  var live = tabButton('live', 'Live token');
   return el('div', { class: 'controls' },
    el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
    el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), cat),
@@ -104,6 +118,17 @@
   );
  }
 
+ /** A token-status tab button. */
+ function tabButton(tab, label) {
+  var state = TR.state;
+  return el('button', { type: 'button', 'aria-pressed': state.tab === tab ? 'true' : 'false', text: label, onclick: function () { state.tab = tab; state.page = 1; TR.render(); } });
+ }
+
+ /** A pager button, stepping by delta pages. */
+ function pagerButton(label, disabled, delta) {
+  return el('button', { class: 'button', type: 'button', text: label, disabled: disabled ? 'disabled' : null, onclick: function () { TR.state.page += delta; TR.render(); } });
+ }
+
  function boardTable() {
   var D = TR.DATA;
   var state = TR.state;
@@ -118,6 +143,24 @@
   var pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   if (state.page > pages) state.page = pages;
   var page = list.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
+  // Record flags, computed from the whole board and marked where they sit.
+  var catTop = {};
+  var catCount = {};
+  var topTvl = {};
+  D.rows.forEach(function (r) {
+   var c = r.category || 'Other';
+   catCount[c] = (catCount[c] || 0) + 1;
+   if (!catTop[c] || r.tvl_usd > catTop[c].tvl_usd) catTop[c] = r;
+  });
+  D.rows.slice().sort(function (a, b) { return b.tvl_usd - a.tvl_usd; }).slice(0, 10).forEach(function (r) { topTvl[r.slug] = true; });
+  function flagsOf(r) {
+   var c = r.category || 'Other';
+   var flags = [];
+   if (catCount[c] === 1) flags.push('sole pre-token in ' + c);
+   else if (catTop[c] === r) flags.push('largest pre-token in ' + c);
+   if (topTvl[r.slug]) flags.push('top-10 TVL on the board');
+   return flags;
+  }
   var max = (TR.sortedRows(D.rows)[0] || { implied_value_usd: 1 }).implied_value_usd || 1;
   var tbody = el('tbody');
   page.forEach(function (r) {
@@ -129,15 +172,9 @@
     onclick: function () { TR.openDetail(r.slug); },
     onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); TR.openDetail(r.slug); } }
    },
-    td(String(r.rank)),
-    el('td', null, el('div', { class: 'name' },
-     el('b', { text: r.name }),
-     el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') })
-    )),
-    td(fmt.usd(r.tvl_usd)),
-    td(growth, 'num ' + growthClass),
-    td(fmt.age(r.age_days)),
-    td(fmt.mult(r.multiple), 'mult'),
+    td(String(r.rank)), nameCell(r, flagsOf(r)),
+    td(fmt.usd(r.tvl_usd)), td(growth, 'num ' + growthClass),
+    td(fmt.age(r.age_days)), td(fmt.mult(r.multiple), 'mult'),
     el('td', null, el('div', { class: 'name' },
      el('span', { class: 'grade g' + r.grade.toLowerCase(), text: r.grade + ' · ' + r.confidence }),
      el('span', { class: 'sub', text: r.backing === 0 ? 'global median' : r.backing + (r.backing === 1 ? ' comparable' : ' comparables') })
@@ -153,21 +190,14 @@
    );
    tbody.appendChild(tr);
   });
-  var prev = el('button', { class: 'button', type: 'button', text: 'Previous', disabled: state.page <= 1 ? 'disabled' : null, onclick: function () { state.page -= 1; TR.render(); } });
-  var next = el('button', { class: 'button', type: 'button', text: 'Next', disabled: state.page >= pages ? 'disabled' : null, onclick: function () { state.page += 1; TR.render(); } });
+  var prev = pagerButton('Previous', state.page <= 1, -1);
+  var next = pagerButton('Next', state.page >= pages, 1);
   return el('div', { class: 'panel' },
    el('div', { class: 'table-wrap' },
     el('table', null,
-     el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The grade is a verdict on the evidence behind the price, not a second ranking. Select a row for its model and farm plan.' }),
+     el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. The grade is a verdict on the evidence behind the price, not a second ranking. Select a row for its model and farm plan. A flag marks a record the snapshot gives the row: its category\u2019s largest or only pre-token protocol, or one of the board\u2019s ten largest by TVL.' }),
      el('thead', null, el('tr', null,
-      sortHeader('implied', 'Rank'),
-      sortHeader('name', 'Protocol'),
-      sortHeader('tvl', 'TVL'),
-      sortHeader('growth', '7d'),
-      sortHeader('age', 'Age'),
-      sortHeader('multiple', 'Multiple'),
-      sortHeader('confidence', 'Confidence'),
-      sortHeader('implied', 'Implied value'),
+      [['implied', 'Rank'], ['name', 'Protocol'], ['tvl', 'TVL'], ['growth', '7d'], ['age', 'Age'], ['multiple', 'Multiple'], ['confidence', 'Confidence'], ['implied', 'Implied value']].map(function (c) { return sortHeader(c[0], c[1]); }),
       el('th', { scope: 'col', text: 'Scope' })
      )),
      tbody
@@ -186,19 +216,16 @@
   var tbody = el('tbody');
   D.live.forEach(function (r) {
    tbody.appendChild(el('tr', null,
-    el('td', null, el('span', { class: 'pill live', text: 'live' })),
-    el('td', null, el('div', { class: 'name' }, el('b', { text: r.name }), el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') }))),
-    td(fmt.usd(r.tvl_usd)),
-    el('td', { class: 'num ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: fmt.pct(r.change_7d) }),
-    td(fmt.usd(r.mcap_usd)),
-    td(fmt.mult(r.multiple), 'mult')
+    el('td', null, el('span', { class: 'pill live', text: 'live' })), nameCell(r),
+    td(fmt.usd(r.tvl_usd)), el('td', { class: 'num ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: fmt.pct(r.change_7d) }),
+    td(fmt.usd(r.mcap_usd)), td(fmt.mult(r.multiple), 'mult')
    ));
   });
   return el('div', { class: 'panel' },
    el('div', { class: 'table-wrap' },
     el('table', null,
      el('caption', { class: 'sub', text: 'Token live: the ' + D.live.length + ' largest of the ' + D.live_total + ' protocols that already trade, so their market cap is a fact, not a model. Their mcap / TVL is the multiple the model calibrates on. They are set aside from the pre-token ranking.' }),
-     el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'mcap / TVL' }))),
+     el('thead', null, el('tr', null, ['Status', 'Protocol', 'TVL', '7d', 'Market cap', 'mcap / TVL'].map(function (t) { return el('th', { scope: 'col', text: t }); }))),
      tbody
     )
    )

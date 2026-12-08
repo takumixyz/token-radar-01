@@ -12,6 +12,7 @@
   --accent-ink: #14210a;
   --negative: #ff8a7a;
   --positive: #7ee2a8;
+  --warn: #f2b04a;
   --radius-control: 8px;
   --radius-panel: 14px;
   --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -56,8 +57,17 @@ a { color: var(--accent); }
   padding-bottom: var(--step-4); border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: var(--step-3); }
-.mark { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 4px rgba(183, 240, 74, 0.18); }
-.brand-name { font-family: var(--font-num); font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); }
+.mark {
+  width: 26px; height: 26px; border-radius: 50%; flex: none; position: relative;
+  background:
+    conic-gradient(from -18deg, rgba(183, 240, 74, 0.5) 0deg 42deg, transparent 42deg 360deg),
+    radial-gradient(circle, rgba(183, 240, 74, 0.14) 0 58%, transparent 60%),
+    var(--surface);
+  border: 1px solid var(--border);
+}
+.mark::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); }
+.brand-name { font-family: var(--font-num); font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink); }
+.brand-sub { display: block; font-family: var(--font-num); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
 .top-meta { display: flex; flex-wrap: wrap; gap: var(--step-2) var(--step-4); justify-content: flex-end; color: var(--muted); font-size: 13px; }
 .top-meta span { white-space: nowrap; }
 .top-meta b { color: var(--ink); font-weight: 600; }
@@ -115,6 +125,12 @@ tbody tr[data-selected="true"] { background: rgba(183, 240, 74, 0.07); }
 .conf.deep::before { background: var(--positive); }
 .conf.moderate::before { background: var(--accent); }
 .conf.thin::before { background: var(--negative); }
+.grade { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-num); font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.grade::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.grade.ga::before { background: var(--positive); }
+.grade.gb::before { background: var(--accent); }
+.grade.gc::before { background: var(--warn); }
+.grade.gd::before { background: var(--negative); }
 
 .pager { display: flex; align-items: center; gap: var(--step-2); padding: var(--step-3) var(--step-4); border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .pager .spacer { flex: 1; }
@@ -130,6 +146,9 @@ tbody tr[data-selected="true"] { background: rgba(183, 240, 74, 0.07); }
 .calib td:first-child { font-weight: 600; }
 .note { color: var(--muted); font-size: 13px; }
 .note b { color: var(--ink); font-weight: 600; }
+.groups { color: var(--muted); font-size: 13px; margin: 0; padding-left: var(--step-5); display: grid; gap: var(--step-1); }
+.groups b { color: var(--ink); font-weight: 600; }
+.ledger { max-height: 430px; overflow: auto; }
 
 .empty { padding: var(--step-7) var(--step-5); text-align: center; display: grid; gap: var(--step-3); justify-items: center; }
 .empty p { color: var(--muted); }

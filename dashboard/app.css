@@ -110,6 +110,11 @@ tbody tr[data-selected="true"] { background: rgba(183, 240, 74, 0.07); }
 .pill.watch::before { background: var(--accent); }
 .pill.early::before { background: var(--faint); }
 .mult { font-family: var(--font-num); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.conf { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-num); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.conf::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.conf.deep::before { background: var(--positive); }
+.conf.moderate::before { background: var(--accent); }
+.conf.thin::before { background: var(--negative); }
 
 .pager { display: flex; align-items: center; gap: var(--step-2); padding: var(--step-3) var(--step-4); border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
 .pager .spacer { flex: 1; }

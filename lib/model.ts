@@ -1,4 +1,4 @@
-// Token Radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the watchlist floor the radar can rank: the early rows the radar exists
@@ -14,18 +14,26 @@
 // itself supplies:
 //
 //   multiple   = the category's market multiple: the median mcap / TVL of the live-token
-//                protocols in the same category, shrunk toward the global median so a category
-//                with one or two live protocols cannot set its own price. A category with no
-//                live protocol at all takes the global median. The multiples are computed from
-//                this snapshot on every run; no number and no name is ever hardcoded.
+//                protocols in the same category, shrunk toward the global median in log space
+//                (see calibrate), so a category with one or two live protocols cannot set its
+//                own price. A category with no live protocol at all takes the global median.
+//                The multiples are computed from this snapshot on every run; no number and no
+//                name is ever hardcoded.
 //   growth     = clamp(change_7d, -60, 120) per cent
 //   growthMult = 1 + (growth / 100) x GROWTH_WEIGHT
 //   maturity   = 0.6 + min(age_days, 1095) / 1095 x 0.4   (age_days unknown: 365)
 //   implied    = max(1, round(tvl_usd x multiple x growthMult x maturity))
 //
-// The calibration is the model's whole point: the market pays about 0.13x TVL for a lending
-// token and about 0.34x for a DEX token in this snapshot, and over 1.2x for a cross-chain bridge,
-// so a flat multiple would rank a lending protocol roughly nine times too high against a
+// Every row also carries the evidence behind its multiple: how many live protocols price its
+// category (its backing), and a range — the implied values at the category's own quartiles of
+// live multiples, shrunk the same way. A category priced on one comparable gets a wide range
+// driven mostly by the whole market's spread, which is the honest statement of what one
+// observation is worth; a deep category's range is its own middle half. The board's top rows
+// sit in exactly those thin categories, so the board shows the backing instead of hiding it.
+//
+// The calibration is the model's whole point: the market pays a median of about 0.13x TVL for a
+// lending token and about 0.34x for a DEX token in this snapshot, and over 1.2x for a cross-chain
+// bridge, so a flat multiple would rank a lending protocol roughly nine times too high against a
 // cross-chain bridge. The dashboard prints the calibration table whole, so a reader can check
 // every multiple against the live protocols behind it.
 
@@ -81,7 +89,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-2';
+export const MODEL_VERSION = 'radar-3';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;
@@ -91,12 +99,20 @@ export interface CategoryMultiple {
   category: string;
   live_count: number;
   median: number | null;
+  /** The middle half of the category's live multiples: the 25th and 75th percentiles. */
+  q1: number | null;
+  q3: number | null;
   multiple: number;
+  /** The quartiles shrunk exactly as the median is: the multiples a row's range is priced at. */
+  low_multiple: number;
+  high_multiple: number;
 }
 
-/** The calibration: the global median and one row per category that has a live protocol. */
+/** The calibration: the global median and quartiles, and one row per category that has a live protocol. */
 export interface Calibration {
   global_median: number;
+  global_q1: number;
+  global_q3: number;
   live_count: number;
   categories: CategoryMultiple[];
 }
@@ -130,6 +146,11 @@ export interface BoardRow {
     growth_multiplier: number;
     maturity_multiplier: number;
     age_days: number | null;
+    /** Live protocols pricing this row's category multiple; 0 when the global median stands in. */
+    backing: number;
+    /** Implied value at the category's shrunk quartiles: the range the middle half of its live multiples implies. */
+    implied_low_usd: number;
+    implied_high_usd: number;
   };
   farm_steps: string[];
 }
@@ -150,6 +171,10 @@ export interface RadarRow {
   multiple: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  /** Live protocols pricing this row's category multiple; 0 when the global median stands in. */
+  backing: number;
+  implied_low_usd: number;
+  implied_high_usd: number;
   /** True when the protocol is on the snapshot's watchlist; false when it is an early row below the floor. */
   watchlist: boolean;
 }
@@ -181,6 +206,8 @@ export interface RadarData {
   calibration: Calibration;
   rows: RadarRow[];
   live: LiveRow[];
+  /** The live protocols behind each category's multiple, largest first, up to five: the drawer's comparables. */
+  peers_by_category: Record<string, { name: string; multiple: number }[]>;
 }
 
 /** Why the snapshot is not one this model can score. */
@@ -204,6 +231,30 @@ function median(values: number[]): number | null {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+/** The q-quantile of a non-empty list by linear interpolation between the closest ranks. */
+function quantile(values: number[], q: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0]!;
+  const pos = (sorted.length - 1) * q;
+  const base = Math.floor(pos);
+  const rest = pos - base;
+  return sorted[base + 1] !== undefined ? sorted[base]! + rest * (sorted[base + 1]! - sorted[base]!) : sorted[base]!;
+}
+
+/**
+ * One multiple statistic (a median or a quartile) shrunk toward the market's same statistic in
+ * log space: a category's own figure carries weight n against `shrink_prior` phantom protocols
+ * at the global figure, then the blend is clamped. Log space because multiples are ratios and
+ * this snapshot's run from 0.001x to 400x: in ordinary space one rich comparable at 400x drags
+ * a one-protocol category most of the way to itself even after shrinkage, while in log space it
+ * moves the blend toward the market's centre, which is all one observation should be able to do.
+ * A deep category barely moves either way: with n well past the prior, its own price stands.
+ */
+function shrinkLog(stat: number, globalStat: number, n: number, model: ModelConstants): number {
+  const blended = (n * Math.log(stat) + model.shrink_prior * Math.log(globalStat)) / (n + model.shrink_prior);
+  return Math.min(model.multiple_cap, Math.max(model.multiple_floor, Math.exp(blended)));
 }
 
 /** A whole day count from `from` to `to`, clamped at zero; null when either date is absent or bad. */
@@ -230,13 +281,17 @@ export function isRankable(p: SnapshotProtocol): boolean {
 
 /**
  * The calibration, computed from this snapshot's live-token protocols and nothing else: the
- * global median mcap / TVL and, per category, the median of its live protocols shrunk toward the
- * global median by `shrink_prior` phantom protocols, then clamped. A category with no live
- * protocol takes the global median, so no category is ever priced by a hardcoded number.
+ * global median mcap / TVL and its quartiles and, per category, the median and quartiles of its
+ * live protocols, each shrunk toward the global figure in log space by `shrink_prior` phantom
+ * protocols, then clamped. A category with no live protocol takes the global figures, so no
+ * category is ever priced by a hardcoded number.
  */
 export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Calibration {
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0);
-  const globalMedian = median(live.map((p) => p.mcap_usd! / p.tvl_usd)) ?? 0.2;
+  const globalRatios = live.map((p) => p.mcap_usd! / p.tvl_usd);
+  const globalMedian = median(globalRatios) ?? 0.2;
+  const globalQ1 = quantile(globalRatios, 0.25);
+  const globalQ3 = quantile(globalRatios, 0.75);
   const byCategory = new Map<string, number[]>();
   for (const p of live) {
     const key = p.category ?? '(none)';
@@ -244,40 +299,89 @@ export function calibrate(snapshot: Snapshot, model: ModelConstants = MODEL): Ca
     list.push(p.mcap_usd! / p.tvl_usd);
     byCategory.set(key, list);
   }
+  const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
   const categories: CategoryMultiple[] = [...byCategory.entries()]
     .map(([category, ratios]) => {
       const med = median(ratios)!;
-      const shrunk = (ratios.length * med + model.shrink_prior * globalMedian) / (ratios.length + model.shrink_prior);
-      const multiple = Math.min(model.multiple_cap, Math.max(model.multiple_floor, shrunk));
-      return { category, live_count: ratios.length, median: Math.round(med * 1e4) / 1e4, multiple: Math.round(multiple * 1e4) / 1e4 };
+      const q1 = quantile(ratios, 0.25);
+      const q3 = quantile(ratios, 0.75);
+      const n = ratios.length;
+      return {
+        category,
+        live_count: n,
+        median: round4(med),
+        q1: round4(q1),
+        q3: round4(q3),
+        multiple: round4(shrinkLog(med, globalMedian, n, model)),
+        low_multiple: round4(shrinkLog(q1, globalQ1, n, model)),
+        high_multiple: round4(shrinkLog(q3, globalQ3, n, model)),
+      };
     })
     .sort((a, b) => b.live_count - a.live_count || (a.category < b.category ? -1 : 1));
-  return { global_median: Math.round(globalMedian * 1e4) / 1e4, live_count: live.length, categories };
+  return {
+    global_median: round4(globalMedian),
+    global_q1: round4(globalQ1),
+    global_q3: round4(globalQ3),
+    live_count: live.length,
+    categories,
+  };
 }
 
-/** The multiple one category is priced at under this calibration, or the global median. */
-export function multipleFor(category: string | null, calibration: Calibration, model: ModelConstants = MODEL): number {
+/** How one category is priced: its multiple, the multiples its range is priced at, and its backing. */
+export interface CategoryPricing {
+  multiple: number;
+  low_multiple: number;
+  high_multiple: number;
+  /** Live protocols behind the category's figures; 0 when the global figures stand in. */
+  backing: number;
+}
+
+/** The pricing one category gets under this calibration, or the global figures when it has no live protocol. */
+export function categoryPricing(category: string | null, calibration: Calibration, model: ModelConstants = MODEL): CategoryPricing {
   const row = calibration.categories.find((c) => c.category === (category ?? '(none)'));
-  if (row !== undefined) return row.multiple;
-  return Math.min(model.multiple_cap, Math.max(model.multiple_floor, calibration.global_median));
+  if (row !== undefined) {
+    return { multiple: row.multiple, low_multiple: row.low_multiple, high_multiple: row.high_multiple, backing: row.live_count };
+  }
+  const clamp = (n: number): number => Math.min(model.multiple_cap, Math.max(model.multiple_floor, n));
+  return { multiple: clamp(calibration.global_median), low_multiple: clamp(calibration.global_q1), high_multiple: clamp(calibration.global_q3), backing: 0 };
 }
 
-/** The multipliers and the implied value one protocol gets under `model` and `calibration`. */
+/** The multipliers, the implied value and its range one protocol gets under `model` and `calibration`. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
   calibration: Calibration,
   model: ModelConstants = MODEL,
-): { implied: number; multiple: number; growthPct: number; growthMult: number; maturityMult: number; age: number | null } {
+): {
+  implied: number;
+  low: number;
+  high: number;
+  multiple: number;
+  backing: number;
+  growthPct: number;
+  growthMult: number;
+  maturityMult: number;
+  age: number | null;
+} {
   const age = ageDays(asOf, protocol.listed_at);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const multiple = multipleFor(protocol.category, calibration, model);
-  const implied = Math.max(1, Math.round(protocol.tvl_usd * multiple * growthMult * maturityMult));
-  return { implied, multiple, growthPct, growthMult, maturityMult, age };
+  const pricing = categoryPricing(protocol.category, calibration, model);
+  const at = (multiple: number): number => Math.max(1, Math.round(protocol.tvl_usd * multiple * growthMult * maturityMult));
+  return {
+    implied: at(pricing.multiple),
+    low: at(pricing.low_multiple),
+    high: at(pricing.high_multiple),
+    multiple: pricing.multiple,
+    backing: pricing.backing,
+    growthPct,
+    growthMult,
+    maturityMult,
+    age,
+  };
 }
 
 /** The snapshot's protocol by slug. */
@@ -304,8 +408,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
   for (const p of early) chosen.set(p.slug, p);
 
   const scored = [...chosen.values()].map((p) => {
-    const { implied, multiple, growthPct, growthMult, maturityMult, age } = impliedValue(p, snapshot.as_of, calibration, model);
-    return { p, implied, multiple, growthPct, growthMult, maturityMult, age };
+    const v = impliedValue(p, snapshot.as_of, calibration, model);
+    return { p, ...v };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -329,6 +433,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       growth_multiplier: round4(s.growthMult),
       maturity_multiplier: round4(s.maturityMult),
       age_days: s.age,
+      backing: s.backing,
+      implied_low_usd: s.low,
+      implied_high_usd: s.high,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -469,7 +576,30 @@ export function radarRow(row: BoardRow): RadarRow {
     multiple: row.model.multiple,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    backing: row.model.backing,
+    implied_low_usd: row.model.implied_low_usd,
+    implied_high_usd: row.model.implied_high_usd,
   };
+}
+
+/** The live protocols behind each category's multiple, largest by market cap first, up to five a category. */
+export function peersByCategory(snapshot: Snapshot): Record<string, { name: string; multiple: number }[]> {
+  const byCategory = new Map<string, { name: string; mcap: number; multiple: number }[]>();
+  for (const p of snapshot.protocols) {
+    if (isPreToken(p) || p.mcap_usd === null || p.tvl_usd <= 0) continue;
+    const key = p.category ?? '(none)';
+    const list = byCategory.get(key) ?? [];
+    list.push({ name: p.name, mcap: p.mcap_usd, multiple: round4(p.mcap_usd / p.tvl_usd) });
+    byCategory.set(key, list);
+  }
+  const out: Record<string, { name: string; multiple: number }[]> = {};
+  for (const [key, list] of byCategory) {
+    out[key] = list
+      .sort((a, b) => b.mcap - a.mcap || (a.name < b.name ? -1 : 1))
+      .slice(0, 5)
+      .map(({ name, multiple }) => ({ name, multiple }));
+  }
+  return out;
 }
 
 /** Everything the dashboard renders, from the snapshot. */
@@ -491,6 +621,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     calibration,
     rows: board.map((r) => ({ ...radarRow(r), watchlist: snapshot.watchlist.includes(r.slug) })),
     live,
+    peers_by_category: peersByCategory(snapshot),
   };
   return { board, radar };
 }

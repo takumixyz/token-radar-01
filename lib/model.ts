@@ -1,4 +1,4 @@
-// Token Radar's model, radar-6: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-7: one snapshot of the protocol universe in, one ranked board out.
 // The dashboard that renders it goes by Earlylight.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
@@ -126,7 +126,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;
@@ -315,6 +315,9 @@ export interface Backtest {
   within_3x: number;
   /** The five widest misses, named, widest first. */
   misses: BacktestMiss[];
+  /** The test broken down by category: every category with at least three tested protocols,
+   *  its tested count and its median predicted / actual ratio, median ascending. */
+  categories: { category: string; tested: number; median_ratio: number }[];
 }
 
 /** Everything the dashboard needs: the board, the live set, the calibration and the model it runs. */
@@ -650,6 +653,20 @@ export function backtest(snapshot: Snapshot, model: ModelConstants = MODEL): Bac
   const ratios = tested.map((t) => t.ratio).sort((a, b) => a - b);
   const mid = Math.floor(ratios.length / 2);
   const medianRatio = ratios.length === 0 ? 0 : ratios.length % 2 === 1 ? ratios[mid]! : (ratios[mid - 1]! + ratios[mid]!) / 2;
+  const medianOf = (xs: number[]): number => {
+    const s = [...xs].sort((a, b) => a - b);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+  };
+  const byCategory = new Map<string, number[]>();
+  for (const t of tested) {
+    const key = t.p.category ?? '(none)';
+    byCategory.set(key, [...(byCategory.get(key) ?? []), t.ratio]);
+  }
+  const categories = [...byCategory.entries()]
+    .filter(([, rs]) => rs.length >= 3)
+    .map(([category, rs]) => ({ category, tested: rs.length, median_ratio: Math.round(medianOf(rs) * 1000) / 1000 }))
+    .sort((a, b) => a.median_ratio - b.median_ratio || (a.category < b.category ? -1 : 1));
   const misses = [...tested]
     .sort((a, b) => Math.abs(Math.log(b.ratio)) - Math.abs(Math.log(a.ratio)))
     .slice(0, 5)
@@ -668,6 +685,7 @@ export function backtest(snapshot: Snapshot, model: ModelConstants = MODEL): Bac
     within_2x: tested.filter((t) => t.ratio >= 0.5 && t.ratio <= 2).length,
     within_3x: tested.filter((t) => t.ratio >= 1 / 3 && t.ratio <= 3).length,
     misses,
+    categories,
   };
 }
 

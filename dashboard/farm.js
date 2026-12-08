@@ -1,10 +1,10 @@
-// Earlylight's farm-plan generator: the same derivation lib/model.ts writes to board.json,
-// step for step and word for word, each step derived from the protocol's own record.
+// Earlylight's farm-plan generator: lib/model.ts's derivation, word for word,
+// each step derived from the protocol's own record.
 (function () {
  'use strict';
 
- // The category's verbs, one row per kind of protocol: key words (! first = must be
- // absent), action template, weekly action, hold reason, claim page. First match wins.
+ // The category's verbs: key words (! first = must be absent), action, weekly
+ // action, hold reason, claim page. First match wins.
  var VERBS = [
   [['lend', 'cdp', 'collateral'], 'Supply ${capital} of USDC to ${name} on ${chain} and keep the position open.', 'a deposit, a borrow or a repayment', 'steady supply across snapshots is what lending points programmes count'],
   [['dex', 'yield', 'leveraged farm'], "Provide ${capital} of liquidity to ${name}'s main pool on ${chain} and keep the position open.", 'a swap or a small liquidity top-up', 'liquidity that stays through volatile weeks is what DEX programmes reward'],
@@ -24,22 +24,18 @@
  var PLAIN_HOLD = 'a position held through several snapshots reads as a user, not a passer-by';
  var PLAIN_CLAIM = 'points or rewards page';
 
- /** The VERBS row a protocol's category picks, or null when no row's words appear in it. */
- function verbRow(p) {
-  var c = (p.category || '').toLowerCase();
+ /** The VERBS row a category picks, or null. */
+ function verbRow(p) {  var c = (p.category || '').toLowerCase();
   for (var i = 0; i < VERBS.length; i++) {
-   var hit = false;
-   var blocked = false;
-   VERBS[i][0].forEach(function (k) {
-    if (k.charAt(0) === '!') { if (c.indexOf(k.slice(1)) >= 0) blocked = true; }
-    else if (c.indexOf(k) >= 0) hit = true;
-   });
+   var words = VERBS[i][0];
+   var hit = words.some(function (k) { return k.charAt(0) !== '!' && c.indexOf(k) >= 0; });
+   var blocked = words.some(function (k) { return k.charAt(0) === '!' && c.indexOf(k.slice(1)) >= 0; });
    if (hit && !blocked) return VERBS[i];
   }
   return null;
  }
 
- /** An action template with its ${capital}, ${name} and ${chain} filled from the record. */
+ /** A template with its ${capital}, ${name} and ${chain} filled in. */
  function fill(t, p, capital, chain) {
   return t.split('${capital}').join('$' + capital).split('${name}').join(p.name).split('${chain}').join(chain);
  }
@@ -54,21 +50,13 @@
 
  function agePhrase(age) {
   if (age === null || age === undefined) return null;
-  if (age < 365) return age + ' days';
-  return (age / 365).toFixed(1) + ' years';
+  return age < 365 ? age + ' days' : (age / 365).toFixed(1) + ' years';
  }
  function chainOf(p) { return p.chains && p.chains.length > 0 ? p.chains[0] : 'its main chain'; }
- function capitalFor(p) {
-  if (p.tvl_usd >= 5e9) return 250;
-  if (p.tvl_usd >= 1e9) return 150;
-  if (p.tvl_usd >= 1e8) return 100;
-  return 50;
- }
+ function capitalFor(p) { return p.tvl_usd >= 5e9 ? 250 : p.tvl_usd >= 1e9 ? 150 : p.tvl_usd >= 1e8 ? 100 : 50; }
  function holdDaysFor(age) {
   if (age === null || age === undefined) return 30;
-  if (age < 180) return 60;
-  if (age < 365) return 45;
-  return 30;
+  return age < 180 ? 60 : age < 365 ? 45 : 30;
  }
  function stepText(step) {
   var s = step.text + ' Cost: ' + step.cost + '. Time: ' + step.time + '.';
@@ -109,56 +97,33 @@
    'Hold the position for at least ' + hold + ' days, so it is counted in about ' + Math.max(1, Math.round(hold / 7)) + ' weekly snapshots: ' + holdReasonFor(p) + '.' +
    (ageText !== null ? ' ' + p.name + ' has run ' + ageText + ' with no token.' : '');
 
-  var exit;
+  var exitText;
   if (!hasAge) {
-   exit = {
-    text: 'Recheck whether ' + p.name + ' records a token every month: if it does, stop opening new positions and claim only from the link the protocol itself publishes.',
-    cost: 'no fee to check', time: '5 minutes a month'
-   };
+   exitText = 'Recheck whether ' + p.name + ' records a token every month: if it does, stop opening new positions and claim only from the link the protocol itself publishes.';
   } else if (age < 180) {
-   exit = {
-    text: p.name + ' has run only ' + ageText + ' with no token, and young protocols can launch with little warning: recheck its token status every two weeks, and stop opening new positions the moment one appears.',
-    cost: 'no fee to check', time: '5 minutes every two weeks'
-   };
+   exitText = p.name + ' has run only ' + ageText + ' with no token, and young protocols can launch with little warning: recheck its token status every two weeks, and stop opening new positions the moment one appears.';
   } else if (age >= 1095) {
-   exit = {
-    text: p.name + ' has run ' + ageText + ' with no token, far longer than most: recheck monthly, and treat any token announcement as the end of the farm \u2014 stop opening positions and claim only from the protocol\'s own link.',
-    cost: 'no fee to check', time: '5 minutes a month'
-   };
+   exitText = p.name + ' has run ' + ageText + ' with no token, far longer than most: recheck monthly, and treat any token announcement as the end of the farm \u2014 stop opening positions and claim only from the protocol\'s own link.';
   } else {
-   exit = {
-    text: p.name + ' has run ' + ageText + ' with no token: recheck its token status every month, and if a token appears, stop opening new positions and claim only from the link the protocol itself publishes.',
-    cost: 'no fee to check', time: '5 minutes a month'
-   };
+   exitText = p.name + ' has run ' + ageText + ' with no token: recheck its token status every month, and if a token appears, stop opening new positions and claim only from the link the protocol itself publishes.';
   }
+  var exit = { text: exitText, cost: 'no fee to check', time: hasAge && age < 180 ? '5 minutes every two weeks' : '5 minutes a month' };
 
   return [
-   {
-    text: setup + setupAge,
-    cost: multi ? 'about $6 of gas and bridge fees for the first transactions' : 'under $3 of gas for the first transaction', time: multi ? '10 minutes' : '5 minutes',
-   },
-   {
-    text: actionFor(p, capital, chain) + (multi ? ' It also runs on ' + p.chains[1] + ', so the position can be split across both chains.' : ''),
-    cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up',
-   },
-   {
-    text: weekly,
-    cost: (p.category || '').toLowerCase().indexOf('bridge') >= 0 ? 'about $4 of bridge and gas fees a week' : 'about $2 of gas a week', time: '10 minutes a week',
-   },
-   {
-    text: holdText,
-    cost: 'the $' + capital + ' stays in the position', time: hold + ' days',
-   },
-   {
-    text: "Before you withdraw, open " + p.name + "'s own " + claimPageFor(p) + ' from inside its app on ' + chain + ' \u2014 never from a search result, an ad or a message \u2014 and claim only from the link it publishes.',
-    cost: 'no fee to check, and never pay to claim', time: '10 minutes',
-   },
-   {
-    text:
+   { text: setup + setupAge,
+    cost: multi ? 'about $6 of gas and bridge fees for the first transactions' : 'under $3 of gas for the first transaction', time: multi ? '10 minutes' : '5 minutes' },
+   { text: actionFor(p, capital, chain) + (multi ? ' It also runs on ' + p.chains[1] + ', so the position can be split across both chains.' : ''),
+    cost: '$' + capital + ' of capital and about $' + (capital >= 150 ? 8 : 4) + ' of gas', time: '15 minutes to set up' },
+   { text: weekly,
+    cost: (p.category || '').toLowerCase().indexOf('bridge') >= 0 ? 'about $4 of bridge and gas fees a week' : 'about $2 of gas a week', time: '10 minutes a week' },
+   { text: holdText,
+    cost: 'the $' + capital + ' stays in the position', time: hold + ' days' },
+   { text: "Before you withdraw, open " + p.name + "'s own " + claimPageFor(p) + ' from inside its app on ' + chain + ' \u2014 never from a search result, an ad or a message \u2014 and claim only from the link it publishes.',
+    cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+   { text:
      "Write the wallet, the dates and every transaction in a farm log, and note " + p.name + "'s TVL on the day you enter (" + TR.fmt.usd(p.tvl_usd) + ') so you can show the position predates any points snapshot.' +
      (multi ? ' Keep one line per chain; ' + p.name + ' runs on ' + p.chains.length + '.' : ''),
-    cost: 'nothing but the log', time: '5 minutes',
-   },
+    cost: 'nothing but the log', time: '5 minutes' },
    exit,
   ].map(stepText);
  }

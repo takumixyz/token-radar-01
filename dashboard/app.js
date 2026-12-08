@@ -37,6 +37,13 @@
   function impliedOf(row) {
     return Math.max(1, Math.round(row.tvl_usd * row.multiple * row.growth_multiplier * row.maturity_multiplier));
   }
+  // How much evidence prices a row, in one word: the live protocols behind its category multiple.
+  function confOf(backing) {
+    if (backing >= 5) return { word: 'deep', cls: 'deep' };
+    if (backing >= 3) return { word: 'moderate', cls: 'moderate' };
+    if (backing >= 1) return { word: 'thin', cls: 'thin' };
+    return { word: 'global', cls: 'global' };
+  }
 
   function el(tag, attrs) {
     var node = document.createElement(tag);
@@ -179,6 +186,8 @@
 
   function lede() {
     var top = DATA.rows[0];
+    var thin = DATA.rows.filter(function (r) { return r.backing === 1; }).length;
+    var deep = DATA.rows.filter(function (r) { return r.backing >= 5; }).length;
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.board_size + ' pre-token protocols, ranked by implied value' }),
@@ -187,7 +196,7 @@
           ' of TVL and no token on record. The early radar adds ', el('b', { text: String(DATA.early_size) }),
           ' pre-token protocols below that floor, so the board finds launches early. Rank 1 is ',
           el('b', { text: top ? top.name : 'n/a' }), ' at ', el('b', { text: top ? fmtUsd(top.implied_value_usd) : 'n/a' }),
-          ' of implied value. Implied value is a model, not a promise.'
+          ' of implied value. Implied value is a model, not a promise: every row names how many live protocols price it and the range their middle half implies, and a row priced on a single comparable says so.'
         )
       ),
       el('div', { class: 'facts' },
@@ -195,7 +204,9 @@
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Early rows below the floor' }), el('b', { text: String(DATA.early_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Median market multiple' }), el('b', { text: fmtMult(DATA.calibration.global_median) }))
+        el('div', { class: 'fact' }, el('span', { text: 'Median market multiple' }), el('b', { text: fmtMult(DATA.calibration.global_median) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Rows priced on 5+ comparables' }), el('b', { text: String(deep) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Rows priced on a single comparable' }), el('b', { text: String(thin) }))
       )
     );
   }
@@ -274,6 +285,7 @@
         el('td', { class: 'num ' + growthClass, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
         el('td', { class: 'mult', text: fmtMult(r.multiple) }),
+        el('td', null, el('span', { class: 'conf ' + confOf(r.backing).cls, text: r.backing === 0 ? 'global' : r.backing + ' · ' + confOf(r.backing).word })),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
@@ -295,6 +307,7 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('multiple', 'Multiple'),
+            el('th', { scope: 'col', text: 'Comparables' }),
             sortHeader('implied', 'Implied value'),
             el('th', { scope: 'col', text: 'Scope' })
           )),
@@ -335,13 +348,15 @@
   function modelPanel() {
     var m = DATA.model;
     var cal = DATA.calibration;
-    var shown = cal.categories.slice(0, 12);
+    var thinCats = cal.categories.filter(function (c) { return c.live_count === 1; }).length;
+    var thinRows = DATA.rows.filter(function (r) { return r.backing === 1; }).length;
     var tbody = el('tbody');
-    shown.forEach(function (c) {
+    cal.categories.forEach(function (c) {
       tbody.appendChild(el('tr', null,
         el('td', { text: c.category }),
         el('td', { class: 'num', text: String(c.live_count) }),
         el('td', { class: 'num', text: fmtMult(c.median) }),
+        el('td', { class: 'num', text: fmtMult(c.q1) + ' – ' + fmtMult(c.q3) }),
         el('td', { class: 'num', text: fmtMult(c.multiple) })
       ));
     });
@@ -349,22 +364,30 @@
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        'implied = round( tvl_usd x multiple(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') )'
+        'implied = round( tvl_usd x multiple(category) x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') );  multiple(category) = exp( (n x ln(median) + ' + m.shrink_prior + ' x ln(global median)) / (n + ' + m.shrink_prior + ') ), clamped to ' + fmtMult(m.multiple_floor) + '–' + fmtMult(m.multiple_cap) + ', where n is the category’s live protocols; a row’s range prices the same formula at the category’s quartiles'
       ),
       el('p', { class: 'note' },
         'The multiple is the category’s market multiple: the median mcap / TVL of the ', el('b', { text: String(cal.live_count) }),
         ' live-token protocols in this snapshot, shrunk toward the global median of ', el('b', { text: fmtMult(cal.global_median) }),
         ' with ', el('b', { text: String(m.shrink_prior) }), ' phantom protocols, clamped to ', el('b', { text: fmtMult(m.multiple_floor) + '–' + fmtMult(m.multiple_cap) }),
-        '. A category with no live protocol takes the global median. The market pays about ', el('b', { text: '0.13x' }),
+        '. The shrinkage is in log space because multiples are ratios and this snapshot’s run from 0.001x to 400x: in ordinary space a single rich comparable drags a thin category most of the way to itself, while in log space it can only move the blend toward the market’s centre. A category with no live protocol takes the global median. The market pays a median of about ', el('b', { text: '0.13x' }),
         ' of TVL for a lending token and about ', el('b', { text: '0.34x' }), ' for a DEX token here, so a flat multiple would rank a lending protocol far too high against a bridge.'
       ),
+      el('p', { class: 'note' },
+        'Thin evidence is shown, not smoothed over: ', el('b', { text: String(thinCats) }), ' of the ', el('b', { text: String(cal.categories.length) }),
+        ' priced categories rest on a single live protocol, and ', el('b', { text: String(thinRows) }), ' of the board’s ', el('b', { text: String(DATA.board_size) }),
+        ' rows are priced on one comparable — the board’s top rows among them. Those rows carry a thin marker and a wide range: the range is the category’s middle half of live multiples, shrunk the same way, and for a one-comparable category it is mostly the whole market’s spread (',
+        el('b', { text: fmtMult(cal.global_q1) + ' – ' + fmtMult(cal.global_q3) }), '), which is the honest width of what one observation can say. Read a thin row’s point value as the centre of that spread, not as a price.'
+      ),
+      el('p', { class: 'note', text: 'Why these weights: a single week of TVL movement is the noisiest figure in the snapshot, so growth is clamped to ' + m.growth_floor + '% / +' + m.growth_cap + '% and halved — one hot week can lift a row by at most x1.6, one bad week cut it to x0.7. Age counts from ' + m.maturity_floor + 'x to 1.0x over ' + m.maturity_days + ' days: a long run with no token is evidence of staying power, but a young protocol is discounted, never zeroed. Unreported growth counts as flat and an unrecorded listing date as ' + m.unknown_age_days + ' days; a row’s detail says when either was assumed.' }),
       el('div', { class: 'table-wrap' },
         el('table', { class: 'calib' },
-          el('caption', { class: 'sub', text: 'Calibration: the twelve largest categories by live protocols.' }),
+          el('caption', { class: 'sub', text: 'Calibration: every category with a live protocol in this snapshot, most comparables first.' }),
           el('thead', null, el('tr', null,
             el('th', { scope: 'col', text: 'Category' }),
             el('th', { scope: 'col', text: 'Live protocols' }),
             el('th', { scope: 'col', text: 'Median mcap / TVL' }),
+            el('th', { scope: 'col', text: 'Middle half' }),
             el('th', { scope: 'col', text: 'Multiple used' })
           )),
           tbody
@@ -378,7 +401,7 @@
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
 
   function peersFor(row) {
-    return DATA.live.filter(function (r) { return r.category === row.category; }).slice(0, 3);
+    return (DATA.peers_by_category && DATA.peers_by_category[row.category || '(none)']) || [];
   }
 
   function openDetail(slug) {
@@ -390,10 +413,15 @@
     var steps = farmSteps(row);
     var recomputed = impliedOf(row);
     var peers = peersFor(row);
+    var dq = '';
+    if (row.change_7d === null) dq += ' Seven-day growth is unreported in the snapshot, so the model treats it as flat.';
+    if (row.age_days === null) dq += ' The listing date is unrecorded, so the age is assumed to be ' + DATA.model.unknown_age_days + ' days.';
+    if (row.backing === 1) dq += ' This category\u2019s multiple rests on a single live comparable, shrunk hard toward the global median; the range is mostly the whole market\u2019s spread, which is what one observation is worth.';
+    if (row.backing === 0) dq += ' No live protocol trades in this category, so the global median and its middle half stand in.';
     var peerBlock = peers.length === 0 ? el('p', { class: 'sub', text: 'No live-token protocol in this category is in the snapshot, so the multiple falls back to the global median of ' + fmtMult(DATA.calibration.global_median) + '.' }) :
       el('div', { class: 'peers' }, peers.map(function (p) {
         return el('div', { class: 'peer' },
-          el('span', null, el('b', { text: p.name }), ' · ' + fmtUsd(p.mcap_usd) + ' mcap'),
+          el('span', null, el('b', { text: p.name }), ' · live token'),
           el('b', { text: fmtMult(p.multiple) })
         );
       }));
@@ -410,13 +438,15 @@
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: fmtUsd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Category multiple (' + (row.category || 'Other') + ')' }), el('b', { class: 'num', text: fmtMult(row.multiple) })),
+        el('div', null, el('span', { text: 'Live comparables behind it' }), el('b', { class: 'num', text: row.backing === 0 ? 'none — global median' : row.backing + ' (' + confOf(row.backing).word + ')' })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
-        el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
+        el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'Range (category middle half)' }), el('b', { class: 'num', text: fmtUsd(row.implied_low_usd) + ' – ' + fmtUsd(row.implied_high_usd) }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (Math.abs(recomputed - row.implied_value_usd) <= Math.max(1, row.implied_value_usd * 0.005) ? ', which agrees with the board to the four-decimal rounding the data carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price. The protocol records no token; that is DefiLlama\u2019s record, not proof it has none.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. The page recomputes this row as ' + fmtUsd(recomputed) + (Math.abs(recomputed - row.implied_value_usd) <= Math.max(1, row.implied_value_usd * 0.005) ? ', which agrees with the board to the four-decimal rounding the data carries.' : ', which differs from the board: the data would be stale.') + ' This is an estimate, not a price. The protocol records no token; that is DefiLlama\u2019s record, not proof it has none.' + dq })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
@@ -430,7 +460,7 @@
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Live comparables in ' + (row.category || 'this category') }),
       peerBlock,
-      el('p', { class: 'sub', text: 'These protocols already trade. Their mcap / TVL is what the category multiple is calibrated on.' })
+      el('p', { class: 'sub', text: peers.length === 0 ? 'With no comparable in the snapshot, this row is priced on the market as a whole.' : 'These protocols already trade; their mcap / TVL is what the category multiple is calibrated on. ' + (row.backing > peers.length ? 'The largest ' + peers.length + ' of ' + row.backing + ' are shown.' : 'All ' + row.backing + ' of them are shown.') })
     ));
     if (typeof dialog.showModal === 'function') {
       if (!dialog.open) dialog.showModal();

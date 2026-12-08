@@ -1,7 +1,6 @@
-// Earlylight's formatting and scoring helpers: the numbers a reader sees, the element
-// builder every view uses, and the recomputations that let the page check its own data.
-window.TR = window.TR || {};
-(function () {
+// Earlylight's helpers: the element builder, number formats, and the
+// recomputations that let the page check its own data.
+window.TR = window.TR || {};(function () {
  'use strict';
 
  function bad(n) { return n === null || n === undefined || !isFinite(n); }
@@ -13,19 +12,12 @@ window.TR = window.TR || {};
   if (Math.abs(n) >= 1e3) return '$' + Math.round(n / 1e3) + 'K';
   return '$' + Math.round(n);
  }
- function fmtPct(n) {
-  if (bad(n)) return 'n/a';
-  return (n > 0 ? '+' : '') + n.toFixed(2) + '%';
- }
+ function fmtPct(n) { return bad(n) ? 'n/a' : (n > 0 ? '+' : '') + n.toFixed(2) + '%'; }
  function fmtAge(days) {
   if (days === null || days === undefined) return 'unknown';
-  if (days >= 365) return (days / 365).toFixed(1) + 'y';
-  return Math.max(0, Math.round(days)) + 'd';
+  return days >= 365 ? (days / 365).toFixed(1) + 'y' : Math.max(0, Math.round(days)) + 'd';
  }
- function fmtMult(n) {
-  if (bad(n)) return 'n/a';
-  return n.toFixed(2) + 'x';
- }
+ function fmtMult(n) { return bad(n) ? 'n/a' : n.toFixed(2) + 'x'; }
 
  function el(tag, attrs) {
   var node = document.createElement(tag);
@@ -41,18 +33,15 @@ window.TR = window.TR || {};
    var child = arguments[i];
    if (child === null || child === undefined) continue;
    if (Array.isArray(child)) child.forEach(function (c) { if (c) node.appendChild(c); });
-   else if (typeof child === 'string') node.appendChild(document.createTextNode(child));
-   else node.appendChild(child);
+   else node.appendChild(typeof child === 'string' ? document.createTextNode(child) : child);
   }
   return node;
  }
 
- // The model price: TVL x multiple x growth x maturity, recomputed from the row's figures.
- function impliedOf(row) {
-  return Math.max(1, Math.round(row.tvl_usd * row.multiple * row.growth_multiplier * row.maturity_multiplier));
- }
+ // The model price, recomputed from the row's figures.
+ function impliedOf(row) { return Math.max(1, Math.round(row.tvl_usd * row.multiple * row.growth_multiplier * row.maturity_multiplier)); }
 
- // The headline: the model price slid toward its range's low end by doubt, in log space.
+ // The headline: the price slid toward its low end by doubt, in log space.
  function headlineOf(row, m) {
   var point = impliedOf(row);
   var doubt = m.shrink_prior / (row.backing + m.shrink_prior);
@@ -60,12 +49,11 @@ window.TR = window.TR || {};
   return { point: point, doubt: doubt, headline: headline };
  }
 
- // The confidence grade, recomputed with lib/model.ts's published weights and quartile letters.
+ // The confidence grade, recomputed from the published weights.
  function gradeOf(row, m, bands) {
   var evidence = m.confidence_backing_weight * Math.min(1, Math.log(1 + row.backing) / Math.log(1 + m.confidence_backing_cap));
   var spread = row.implied_low_usd > 0 && row.implied_high_usd > row.implied_low_usd
-   ? Math.log(row.implied_high_usd / row.implied_low_usd)
-   : Math.log(m.confidence_spread_cap);
+   ? Math.log(row.implied_high_usd / row.implied_low_usd) : Math.log(m.confidence_spread_cap);
   var range = m.confidence_range_weight * Math.max(0, 1 - spread / Math.log(m.confidence_spread_cap));
   var known = function (v) { return v !== null && v !== undefined; };
   var data = m.confidence_data_weight * ((known(row.change_7d) ? 0.5 : 0) + (known(row.age_days) ? 0.5 : 0));
@@ -78,28 +66,43 @@ window.TR = window.TR || {};
   };
  }
 
- // How much evidence prices a row, in one word: the comparables behind its multiple.
- function confOf(backing) {
-  if (backing >= 5) return 'deep';
-  if (backing >= 3) return 'moderate';
-  if (backing >= 1) return 'thin';
-  return 'global';
- }
+ // The evidence behind a row in one word.
+ function confOf(backing) { return backing >= 5 ? 'deep' : backing >= 3 ? 'moderate' : backing >= 1 ? 'thin' : 'global'; }
 
- // FNV-1a over the text's code units, as eight hex digits: the fingerprint lib/model.ts
- // stamps over each farm plan, so the checks panel can prove a regenerated plan matches.
+ // FNV-1a, as eight hex digits: the fingerprint lib/model.ts stamps over each
+ // farm plan; the checks panel proves a regenerated plan by it.
  function digestOf(text) {
   var h = 0x811c9dc5;
   for (var i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return ('0000000' + (h >>> 0).toString(16)).slice(-8);
  }
 
- // A note paragraph, the page's recurring small print: panels and drawers build many.
+ // A note paragraph: the recurring small print.
  function note() { return el.apply(null, ['p', { class: 'note' }].concat(Array.prototype.slice.call(arguments))); }
+
+ // A row's grade cell: the board and the collapse table show the same one.
+ function gradeCell(r) {
+  return el('td', null, el('div', { class: 'name' },
+   el('span', { class: 'grade g' + r.grade.toLowerCase(), text: r.grade + ' · ' + r.confidence }),
+   el('span', { class: 'sub', text: r.backing === 0 ? 'global median' : r.backing + (r.backing === 1 ? ' comparable' : ' comparables') })));
+ }
+
+ // A bold element over its text.
+ function b(text) { return el('b', { text: text }); }
+
+ // A div with a class (or none).
+ function div(cls) { return el.apply(null, ['div', cls ? { class: cls } : null].concat(Array.prototype.slice.call(arguments, 1))); }
+
+ // A table body from a list and its row builder.
+ function tbodyOf(list, fn) { var b = el('tbody'); list.forEach(function (x, i) { b.appendChild(fn(x, i)); }); return b; }
 
  TR.fmt = { usd: fmtUsd, pct: fmtPct, age: fmtAge, mult: fmtMult };
  TR.el = el;
+ TR.div = div;
+ TR.tbodyOf = tbodyOf;
  TR.note = note;
+ TR.b = b;
+ TR.gradeCell = gradeCell;
  TR.digestOf = digestOf;
  TR.impliedOf = impliedOf;
  TR.headlineOf = headlineOf;

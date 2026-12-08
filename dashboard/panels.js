@@ -150,7 +150,7 @@
     bt.skipped_single + ' sit in a category of one, where removing them leaves nothing to price from, ' +
     'so the test covers ' + bt.tested + '. The median prediction lands at ' + bt.median_ratio.toFixed(2) + 'x the actual cap; ' +
     bt.within_2x + ' of ' + bt.tested + ' predictions land within 2x of the cap priced, and ' + bt.within_3x + ' within 3x. ' +
-    'The spread is wide because the snapshot\u2019s own multiples are wide (0.001x to 400x), and that spread, measured ' +
+    'The spread is wide because the snapshot\u2019s own multiples are wide (0.0003x to 400x), and that spread, measured ' +
     'rather than asserted away, is why every row carries a range, a discount and a grade instead of a bare point. ' +
     'The widest misses are named, not trimmed:'),
    table(['Backtest miss', 'Predicted', 'Actual cap', 'Predicted / actual'], missBody, 'tight'),

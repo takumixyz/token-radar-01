@@ -1,4 +1,4 @@
-// Token Radar's model, radar-7: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-8: one snapshot of the protocol universe in, one ranked board out.
 // The dashboard that renders it goes by Earlylight.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
@@ -126,7 +126,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-7';
+export const MODEL_VERSION = 'radar-8';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;

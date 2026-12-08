@@ -1,4 +1,4 @@
-// Earlylight: a token launch radar. This file: app state, filtering, sorting, render.
+// Earlylight: app state, filtering, sorting, render.
 window.TR = window.TR || {};
 (function () {
  'use strict';
@@ -7,10 +7,7 @@ window.TR = window.TR || {};
  var DATA = window.RADAR || {};
  TR.DATA = DATA;
 
- var state = {
-  tab: 'pre-token', q: '', category: 'all', chain: 'all', scope: 'all',
-  sort: 'implied', dir: -1, page: 1, selected: null,
- };
+ var state = { tab: 'pre-token', q: '', category: 'all', chain: 'all', scope: 'all', sort: 'implied', dir: -1, page: 1, selected: null };
  TR.state = state;
 
  function readHash() {
@@ -21,8 +18,7 @@ window.TR = window.TR || {};
    var k = kv[0];
    var v = decodeURIComponent(kv.slice(1).join('=') || '');
    if (k === 'q') state.q = v;
-   else if (k === 'category') state.category = v || 'all';
-   else if (k === 'chain') state.chain = v || 'all';
+   else if (k === 'category' || k === 'chain') state[k] = v || 'all';
    else if (k === 'scope') state.scope = ['all', 'watchlist', 'early'].indexOf(v) >= 0 ? v : 'all';
    else if (k === 'p') state.selected = v || null;
   });
@@ -46,14 +42,12 @@ window.TR = window.TR || {};
    if (state.scope === 'early' && r.watchlist) return false;
    if (state.category !== 'all' && (r.category || 'Other') !== state.category) return false;
    if (state.chain !== 'all' && (!r.chains || r.chains.indexOf(state.chain) < 0)) return false;
-   if (!q) return true;
-   var hay = (r.name + ' ' + (r.category || '') + ' ' + (r.chains || []).join(' ')).toLowerCase();
-   return hay.indexOf(q) >= 0;
+   return !q || (r.name + ' ' + (r.category || '') + ' ' + (r.chains || []).join(' ')).toLowerCase().indexOf(q) >= 0;
   });
  }
  TR.rows = rows;
 
- /** The numeric sort keys: what each column sorts by, with the absent figures placed last. */
+ /** The numeric sort keys; absent figures sort last. */
  var SORT_GET = {
   tvl: function (r) { return r.tvl_usd; },
   growth: function (r) { return r.change_7d === null ? -Infinity : r.change_7d; },
@@ -85,17 +79,10 @@ window.TR = window.TR || {};
   var app = el('div', { class: 'shell' });
   main.appendChild(app);
   app.appendChild(TR.header());
-  if (state.tab === 'pre-token') {
-   app.appendChild(TR.lede());
-   app.appendChild(TR.controls());
-   app.appendChild(TR.boardTable());
-   app.appendChild(TR.miragesPanel());
-   app.appendChild(TR.modelPanel());
-   app.appendChild(TR.checksPanel());
-  } else {
-   app.appendChild(TR.controls());
-   app.appendChild(TR.liveTable());
-  }
+  var parts = state.tab === 'pre-token'
+   ? [TR.lede(), TR.controls(), TR.boardTable(), TR.miragesPanel(), TR.modelPanel(), TR.checksPanel()]
+   : [TR.controls(), TR.liveTable()];
+  parts.forEach(function (x) { app.appendChild(x); });
   app.appendChild(TR.footer());
   if (state.selected) {
    var row = DATA.rows.find(function (r) { return r.slug === state.selected; });
@@ -106,10 +93,7 @@ window.TR = window.TR || {};
    }
   }
   var q = document.getElementById('q');
-  if (q && document.activeElement !== q && state.q) {
-   q.focus();
-   q.setSelectionRange(q.value.length, q.value.length);
-  }
+  if (q && document.activeElement !== q && state.q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   main.setAttribute('aria-busy', 'false');
  }
  TR.render = render;

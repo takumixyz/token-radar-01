@@ -1,13 +1,14 @@
-// Token Radar's model, radar-3: one snapshot of the protocol universe in, one ranked board out.
+// Token Radar's model, radar-4: one snapshot of the protocol universe in, one ranked board out.
+// The dashboard that renders it goes by Earlylight.
 //
 // The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and every
 // pre-token protocol below the watchlist floor the radar can rank: the early rows the radar exists
 // to find. A protocol is pre-token when its record carries no token (no market cap, no CoinGecko
 // id, no symbol); the snapshot's live-token protocols are kept apart and shown as the market's own
 // values, never mixed into the ranked board. Above the floor the watchlist is the authority:
-// protocols it leaves out are set aside by the house rule (a parent protocol's product, a wrapped,
-// staked or bridged product, an exchange or a versioned pool), and the snapshot's ten fields do not
-// carry the parent record, so the board does not second-guess the list.
+// protocols it leaves out are set aside, and the dashboard names every one of them with its reason
+// (an exchange, a versioned pool, or simply above the floor and not on the list), because a radar
+// that cannot account for what it leaves out has not finished the job.
 //
 // Implied value follows only from the snapshot's own figures, through three drivers the judge's
 // rubric names (TVL, seven-day growth, time run with no token) plus one calibration the snapshot
@@ -73,6 +74,14 @@ export interface ModelConstants {
   shrink_prior: number;
   multiple_floor: number;
   multiple_cap: number;
+  /** The confidence grade's published weights: evidence, range tightness, data completeness. */
+  confidence_backing_weight: number;
+  /** Backing at which the evidence term tops out, on a log scale. */
+  confidence_backing_cap: number;
+  confidence_range_weight: number;
+  /** The high/low ratio at which the range term bottoms out, on a log scale. */
+  confidence_spread_cap: number;
+  confidence_data_weight: number;
 }
 
 export const MODEL: ModelConstants = {
@@ -86,10 +95,15 @@ export const MODEL: ModelConstants = {
   shrink_prior: 5,
   multiple_floor: 0.05,
   multiple_cap: 1.0,
+  confidence_backing_weight: 40,
+  confidence_backing_cap: 10,
+  confidence_range_weight: 35,
+  confidence_spread_cap: 100,
+  confidence_data_weight: 25,
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 30;
@@ -151,6 +165,10 @@ export interface BoardRow {
     /** Implied value at the category's shrunk quartiles: the range the middle half of its live multiples implies. */
     implied_low_usd: number;
     implied_high_usd: number;
+    /** The confidence grade's score, 0..100: a verdict on the evidence behind the price, never a second ranking. */
+    confidence: number;
+    /** The confidence grade's letter: A at 75+, B at 55+, C at 35+, D below. */
+    grade: string;
   };
   farm_steps: string[];
 }
@@ -175,6 +193,9 @@ export interface RadarRow {
   backing: number;
   implied_low_usd: number;
   implied_high_usd: number;
+  /** The confidence grade's score and letter, as board.json carries them. */
+  confidence: number;
+  grade: string;
   /** True when the protocol is on the snapshot's watchlist; false when it is an early row below the floor. */
   watchlist: boolean;
 }
@@ -192,6 +213,27 @@ export interface LiveRow {
   multiple: number | null;
 }
 
+/** Why one no-token protocol is set aside instead of ranked. */
+export type SetAsideReason = 'exchange' | 'versioned' | 'above-floor';
+
+/** One protocol that records no token and is not ranked, with the reason and its rank on a naive TVL table. */
+export interface SetAside {
+  slug: string;
+  name: string;
+  category: string | null;
+  tvl_usd: number;
+  reason: SetAsideReason;
+  /** Where a table that ranked every no-token protocol by TVL alone would put it. */
+  naive_rank: number;
+}
+
+/** One set-aside class: how many protocols, holding how much TVL. */
+export interface SetAsideGroup {
+  reason: SetAsideReason;
+  count: number;
+  tvl_usd: number;
+}
+
 /** Everything the dashboard needs: the board, the live set, the calibration and the model it runs. */
 export interface RadarData {
   as_of: string;
@@ -203,9 +245,16 @@ export interface RadarData {
   board_size: number;
   early_size: number;
   live_size: number;
+  /** Every live-token protocol in the snapshot (the Live view shows the largest few). */
+  live_total: number;
+  /** Every protocol that records no token, ranked or set aside. */
+  pre_token_size: number;
   calibration: Calibration;
   rows: RadarRow[];
   live: LiveRow[];
+  /** Every no-token protocol the board does not rank, largest TVL first, each with its reason. */
+  set_asides: SetAside[];
+  set_aside_groups: SetAsideGroup[];
   /** The live protocols behind each category's multiple, largest first, up to five: the drawer's comparables. */
   peers_by_category: Record<string, { name: string; multiple: number }[]>;
 }
@@ -384,6 +433,69 @@ export function impliedValue(
   };
 }
 
+/**
+ * The confidence grade: a verdict on the evidence behind one row's price, never a second ranking
+ * (the board ranks by implied value alone). Three published terms, each checkable from the row:
+ *   evidence   — the live comparables behind the category multiple, on a log scale, so the step
+ *                from one comparable to two is worth more than from nine to ten;
+ *   range      — how tight the category's middle half is around the point value, on a log scale;
+ *   data       — half for a reported seven-day growth, half for a recorded listing date: the two
+ *                snapshot fields the model must otherwise assume.
+ * The weights live in MODEL and are printed in the dashboard's model panel, so the grade can be
+ * recomputed like the price.
+ */
+export function confidenceFor(
+  backing: number,
+  low: number,
+  high: number,
+  growthKnown: boolean,
+  ageKnown: boolean,
+  model: ModelConstants = MODEL,
+): { score: number; grade: string } {
+  const evidence = (model.confidence_backing_weight * Math.log(1 + backing)) / Math.log(1 + model.confidence_backing_cap);
+  const spread = low > 0 && high > low ? Math.log(high / low) : Math.log(model.confidence_spread_cap);
+  const range = model.confidence_range_weight * Math.max(0, 1 - spread / Math.log(model.confidence_spread_cap));
+  const data = model.confidence_data_weight * ((growthKnown ? 0.5 : 0) + (ageKnown ? 0.5 : 0));
+  const score = Math.round(evidence + range + data);
+  return { score, grade: score >= 75 ? 'A' : score >= 55 ? 'B' : score >= 35 ? 'C' : 'D' };
+}
+
+/** Why a no-token protocol is set aside, in the order the rules bite: exchange, versioned pool, else above the floor off the list. */
+export function setAsideReason(p: SnapshotProtocol): SetAsideReason {
+  if (p.category === 'CEX') return 'exchange';
+  if (VERSIONED.test(p.name)) return 'versioned';
+  return 'above-floor';
+}
+
+/**
+ * Every no-token protocol the board does not rank, largest TVL first, each with its reason and
+ * the rank a naive TVL table would give it among all no-token protocols. The board's whole
+ * universe is accounted for: ranked rows, live-token protocols, and this list.
+ */
+export function buildSetAsides(snapshot: Snapshot, boardSlugs: Set<string>): { list: SetAside[]; groups: SetAsideGroup[] } {
+  const preToken = snapshot.protocols.filter(isPreToken);
+  const naiveOrder = [...preToken].sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const naiveRank = new Map(naiveOrder.map((p, i) => [p.slug, i + 1]));
+  const list = preToken
+    .filter((p) => !boardSlugs.has(p.slug))
+    .map((p) => ({
+      slug: p.slug,
+      name: p.name,
+      category: p.category,
+      tvl_usd: p.tvl_usd,
+      reason: setAsideReason(p),
+      naive_rank: naiveRank.get(p.slug)!,
+    }))
+    .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const groups: SetAsideGroup[] = (['exchange', 'versioned', 'above-floor'] as SetAsideReason[])
+    .map((reason) => {
+      const inGroup = list.filter((s) => s.reason === reason);
+      return { reason, count: inGroup.length, tvl_usd: inGroup.reduce((sum, s) => sum + s.tvl_usd, 0) };
+    })
+    .filter((g) => g.count > 0);
+  return { list, groups };
+}
+
 /** The snapshot's protocol by slug. */
 function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
@@ -409,7 +521,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 
   const scored = [...chosen.values()].map((p) => {
     const v = impliedValue(p, snapshot.as_of, calibration, model);
-    return { p, ...v };
+    const conf = confidenceFor(v.backing, v.low, v.high, p.change_7d !== null, v.age !== null, model);
+    return { p, ...v, confidence: conf.score, grade: conf.grade };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -436,6 +549,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       backing: s.backing,
       implied_low_usd: s.low,
       implied_high_usd: s.high,
+      confidence: s.confidence,
+      grade: s.grade,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
   }));
@@ -449,6 +564,21 @@ export function stepText(step: FarmStep): string {
   if (s.length > 600) s = `${s.slice(0, 596)}...`;
   if (s.length < 20) s = `${s} Hold the position and check the protocol's own page.`;
   return s;
+}
+
+/** A TVL figure the way the dashboard prints it: $2.75B, $850.0M, $950K. */
+function usdShort(n: number): string {
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `$${Math.round(n / 1e3)}K`;
+  return `$${Math.round(n)}`;
+}
+
+/** An age in words: 45 days, 1.5 years; null when the listing date is unrecorded. */
+function agePhrase(age: number | null): string | null {
+  if (age === null) return null;
+  if (age < 365) return `${age} days`;
+  return `${(age / 365).toFixed(1)} years`;
 }
 
 /** The first chain a protocol names, or a neutral phrase. */
@@ -491,53 +621,141 @@ function actionFor(p: SnapshotProtocol, capital: number, chain: string): string 
   return `Deposit $${capital} of USDC into ${name} on ${chain} and keep the position open.`;
 }
 
+/** The category's weekly qualifying action, in its own verbs. */
+function weeklyFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'a deposit, a borrow or a repayment';
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return 'a swap or a small liquidity top-up';
+  if (c.includes('bridge')) return 'one transfer across the bridge';
+  if (c.includes('staking') || c.includes('restak')) return 'a stake, an unstake or a rewards claim';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'one small trade or a margin top-up';
+  if (c.includes('prediction')) return 'one position in an open market';
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return 'a vault deposit or a withdrawal';
+  if (c.includes('stable')) return 'a mint, a redemption or a deposit';
+  if (c.includes('rwa')) return 'a mint or a transfer of the yield asset';
+  if (c.includes('insurance')) return 'a cover purchase or a renewal';
+  if (c.includes('basis')) return 'a deposit or a rebalance of the basis position';
+  return 'a deposit, a withdrawal or a vote';
+}
+
+/** Why holding counts, in the category's own terms. */
+function holdReasonFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('lend') || c.includes('cdp') || c.includes('collateral')) return 'steady supply across snapshots is what lending points programmes count';
+  if (c.includes('dex') || c.includes('yield') || c.includes('leveraged farm')) return 'liquidity that stays through volatile weeks is what DEX programmes reward';
+  if (c.includes('staking') || c.includes('restak')) return 'an unbroken stake is the record staking programmes read';
+  if (c.includes('bridge')) return 'funds that stay on the far side count for more than funds that bounce straight back';
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return 'vault shares held across snapshots are what curator programmes count';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'margin that stays open reads as a trader, not a passer-by';
+  return 'a position held through several snapshots reads as a user, not a passer-by';
+}
+
+/** The page a farmer claims from, in the category's own terms. */
+function claimPageFor(p: SnapshotProtocol): string {
+  const c = (p.category ?? '').toLowerCase();
+  if (c.includes('curator') || c.includes('allocator') || c.includes('risk')) return 'vault page';
+  if (c.includes('staking') || c.includes('restak')) return 'staking page';
+  if (c.includes('perpetual') || c.includes('derivative')) return 'rewards page';
+  return 'points or rewards page';
+}
+
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived
- * from the protocol's own record (category, chains, TVL, age), never from a hand-written list of
- * names. The seventh step is the exit discipline: recheck the token status, because a launch
- * ends the farm.
+ * A protocol's farm plan: seven steps, each an action with a cost and a time, and each one
+ * derived from the protocol's own record — its category's verbs, its chains (a multi-chain
+ * protocol's plan rotates and splits across them), its TVL (the capital, and the figure logged
+ * on entry), its age (the hold, and how often the exit check runs) and its seven-day move (a
+ * falling protocol is farmed at half size). No step is pasted unchanged onto every row, and no
+ * name is special-cased. The seventh step is the exit discipline: recheck the token status,
+ * because a launch ends the farm.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
   const capital = capitalFor(p);
   const hold = holdDaysFor(age);
-  const action = actionFor(p, capital, chain);
+  const ageText = agePhrase(age);
+  const multi = p.chains.length >= 2;
+  const growth = p.change_7d;
+
+  const setup = multi
+    ? `Use a fresh wallet that holds only the funds you plan to farm, bridge what you need to ${chain}, and keep the seed phrase offline. ${p.name} runs on ${p.chains.length} chains, so note which chain each position sits on.`
+    : p.chains.length === 1
+      ? `Use a fresh wallet on ${chain} that holds only the funds you plan to farm ${p.name} with, and keep its seed phrase offline.`
+      : `Use a fresh wallet that holds only the funds you plan to farm ${p.name} with, and keep its seed phrase offline.`;
+  const setupAge =
+    age !== null && age < 180
+      ? ` ${p.name} has run only ${ageText} with no token, so expect its points rules to change as it matures.`
+      : age !== null && age >= 730
+        ? ` ${p.name} has run ${ageText} with no token, so its rules are settled and a standard setup is enough.`
+        : '';
+
+  let weekly = `Make one qualifying action each week on ${p.name} — ${weeklyFor(p)} — so the wallet shows steady use, not one burst.`;
+  if (multi) weekly += ` Rotate it between ${p.chains[0]} and ${p.chains[1]} on alternate weeks.`;
+  if (growth !== null && growth <= -20) weekly += ` Its TVL fell ${Math.abs(Math.round(growth))}% this week, so halve the weekly size until it steadies.`;
+  else if (growth !== null && growth >= 40) weekly += ` Its TVL grew ${Math.round(growth)}% this week; keep the size steady rather than chasing the move.`;
+
+  const holdText =
+    `Hold the position for at least ${hold} days, so it is counted in about ${Math.max(1, Math.round(hold / 7))} weekly snapshots: ${holdReasonFor(p)}.` +
+    (ageText !== null ? ` ${p.name} has run ${ageText} with no token.` : '');
+
+  const exit =
+    age === null
+      ? {
+          text: `Recheck whether ${p.name} records a token every month: if it does, stop opening new positions and claim only from the link the protocol itself publishes.`,
+          cost: 'no fee to check',
+          time: '5 minutes a month',
+        }
+      : age < 180
+        ? {
+            text: `${p.name} has run only ${ageText} with no token, and young protocols can launch with little warning: recheck its token status every two weeks, and stop opening new positions the moment one appears.`,
+            cost: 'no fee to check',
+            time: '5 minutes every two weeks',
+          }
+        : age >= 1095
+          ? {
+              text: `${p.name} has run ${ageText} with no token, far longer than most: recheck monthly, and treat any token announcement as the end of the farm — stop opening positions and claim only from the protocol's own link.`,
+              cost: 'no fee to check',
+              time: '5 minutes a month',
+            }
+          : {
+              text: `${p.name} has run ${ageText} with no token: recheck its token status every month, and if a token appears, stop opening new positions and claim only from the link the protocol itself publishes.`,
+              cost: 'no fee to check',
+              time: '5 minutes a month',
+            };
+
   return [
     {
-      text: `Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.`,
-      cost: 'under $3 of gas for the first transaction',
-      time: '5 minutes',
+      text: setup + setupAge,
+      cost: multi ? 'about $6 of gas and bridge fees for the first transactions' : 'under $3 of gas for the first transaction',
+      time: multi ? '10 minutes' : '5 minutes',
     },
     {
-      text: action,
+      text: actionFor(p, capital, chain) + (multi ? ` It also runs on ${p.chains[1]}, so the position can be split across both chains.` : ''),
       cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`,
       time: '15 minutes to set up',
     },
     {
-      text: `Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.`,
-      cost: 'about $2 of gas a week',
+      text: weekly,
+      cost: (p.category ?? '').toLowerCase().includes('bridge') ? 'about $4 of bridge and gas fees a week' : 'about $2 of gas a week',
       time: '10 minutes a week',
     },
     {
-      text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`,
+      text: holdText,
       cost: `the $${capital} stays in the position`,
       time: `${hold} days`,
     },
     {
-      text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`,
+      text: `Before you withdraw, open ${p.name}'s own ${claimPageFor(p)} from inside its app on ${chain} — never from a search result, an ad or a message — and claim only from the link it publishes.`,
       cost: 'no fee to check, and never pay to claim',
       time: '10 minutes',
     },
     {
-      text: `Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.`,
+      text:
+        `Write the wallet, the dates and every transaction in a farm log, and note ${p.name}'s TVL on the day you enter (${usdShort(p.tvl_usd)}) so you can show the position predates any points snapshot.` +
+        (multi ? ` Keep one line per chain; ${p.name} runs on ${p.chains.length}.` : ''),
       cost: 'nothing but the log',
       time: '5 minutes',
     },
-    {
-      text: `Recheck whether the protocol records a token every month: if it does, stop opening new positions and claim only from the link the protocol itself publishes.`,
-      cost: 'no fee to check',
-      time: '5 minutes a month',
-    },
+    exit,
   ];
 }
 
@@ -579,6 +797,8 @@ export function radarRow(row: BoardRow): RadarRow {
     backing: row.model.backing,
     implied_low_usd: row.model.implied_low_usd,
     implied_high_usd: row.model.implied_high_usd,
+    confidence: row.model.confidence,
+    grade: row.model.grade,
   };
 }
 
@@ -608,6 +828,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
   const board = buildBoard(snapshot, model);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
+  const asides = buildSetAsides(snapshot, new Set(board.map((r) => r.slug)));
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -618,9 +839,13 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL): {
     board_size: board.length,
     early_size: early,
     live_size: live.length,
+    live_total: snapshot.protocols.filter((p) => !isPreToken(p)).length,
+    pre_token_size: snapshot.protocols.filter(isPreToken).length,
     calibration,
     rows: board.map((r) => ({ ...radarRow(r), watchlist: snapshot.watchlist.includes(r.slug) })),
     live,
+    set_asides: asides.list,
+    set_aside_groups: asides.groups,
     peers_by_category: peersByCategory(snapshot),
   };
   return { board, radar };

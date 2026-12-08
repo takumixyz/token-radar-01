@@ -1,4 +1,4 @@
-// Token Radar, radar-3 (Node 22, standard library only).
+// Earlylight, a token launch radar, model radar-4 (Node 22, standard library only).
 //
 // The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>),
 // scores every pre-token protocol with the calibrated model in lib/model.ts, writes the ranked
@@ -6,8 +6,9 @@
 // /output. Last, it writes /output/dossier.json, the summary the judge reads, with the vendored
 // make.fun library.
 //
-// The dashboard is a static page, no framework and no network: dashboard/index.html,
-// dashboard/app.css and dashboard/app.js read /output/data.js, which this program writes from
+// The dashboard is a static page, no framework and no network: dashboard/index.html and the
+// scripts beside it (format.js, farm.js, board.js, panels.js, detail.js, app.js) read
+// /output/data.js, which this program writes from
 // the same board, so the page and the board can never disagree: the page recomputes every row
 // from the snapshot figures and checks the number board.json carries.
 //

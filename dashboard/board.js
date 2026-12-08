@@ -39,7 +39,7 @@
   var thin = D.rows.filter(function (r) { return r.backing === 1; }).length;
   var deep = D.rows.filter(function (r) { return r.backing >= 5; }).length;
   var facts = [
-   ['Watchlist covered', D.watchlist_size + ' / ' + D.watchlist_size],
+   ['Watchlist covered', D.rows.filter(function (r) { return r.watchlist; }).length + ' / ' + D.watchlist_size],
    ['Pre-token rows scored', D.board_size],
    ['Early rows below the floor', D.early_size],
    ['Set aside, each with a reason', D.set_asides.length],
